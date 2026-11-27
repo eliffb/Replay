@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class EventBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    event_type: str
     schema_version: int = Field(default=1, ge=1)
 
 

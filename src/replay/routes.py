@@ -1,3 +1,5 @@
+from uuid import UUID
+
 import psycopg
 from fastapi import APIRouter, HTTPException
 from psycopg.types.json import Jsonb
@@ -5,7 +7,10 @@ from pydantic import BaseModel, Field
 
 from replay.clock import SystemClock
 from replay.config import DATABASE_URL
+from replay.events import RunCreated
 from replay.idgen import SystemIdGen
+from replay.state_machine import RunStatus
+from replay.store.events import append_event
 
 router = APIRouter()
 id_gen = SystemIdGen()
@@ -37,36 +42,20 @@ def create_run(request: CreateRunRequest) -> dict[str, str]:
                     VALUES (%s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
-                        run_id, "pending", Jsonb(request.agent_def),
-                        Jsonb(request.input), 0, now, now,
+                        run_id, RunStatus.PENDING.value,
+                        Jsonb(request.agent_def), Jsonb(request.input),
+                        0, now, now,
                     ),
                 )
 
-                cur.execute(
-                    """
-                    INSERT INTO events (
-                        run_id, seq, type, schema_version, payload, created_at
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                    """,
-                    (
-                        run_id, 1, "RunCreated", 1,
-                        Jsonb({
-                            "event_type": "RunCreated",
-                            "run_id": str(run_id),
-                            "schema_version": 1,
-                            "input": request.input,
-                        }),
-                        now,
-                    ),
-                )
+            append_event(
+                conn,
+                run_id,
+                RunCreated(run_id=str(run_id), input=request.input),
+                now,
+            )
 
-                cur.execute(
-                    "UPDATE runs SET last_seq = 1 WHERE id = %s",
-                    (run_id,),
-                )
-
-        return {"id": str(run_id), "status": "pending"}
+        return {"id": str(run_id), "status": RunStatus.PENDING.value}
 
     except psycopg.Error as exc:
         raise HTTPException(
@@ -76,7 +65,7 @@ def create_run(request: CreateRunRequest) -> dict[str, str]:
 
 
 @router.get("/runs/{run_id}")
-def get_run(run_id: str) -> dict[str, object]:
+def get_run(run_id: UUID) -> dict[str, object]:
     if DATABASE_URL is None:
         raise HTTPException(status_code=500, detail="DATABASE_URL is not configured")
 
@@ -115,7 +104,7 @@ def get_run(run_id: str) -> dict[str, object]:
 
 
 @router.get("/runs/{run_id}/events")
-def get_run_events(run_id: str) -> list[dict[str, object]]:
+def get_run_events(run_id: UUID) -> list[dict[str, object]]:
     if DATABASE_URL is None:
         raise HTTPException(status_code=500, detail="DATABASE_URL is not configured")
 
