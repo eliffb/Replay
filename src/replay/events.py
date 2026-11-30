@@ -52,6 +52,7 @@ class ToolResulted(EventBase):
     step_no: int = Field(ge=1)
     tool_call_id: str
     result: dict[str, object] = Field(default_factory=dict)
+    is_error: bool = False
 
 
 class StepCompleted(EventBase):
@@ -65,3 +66,9 @@ class RunFailed(EventBase):
     run_id: str
     error_class: str
     error_message: str
+
+
+class RunSucceeded(EventBase):
+    event_type: Literal["RunSucceeded"] = "RunSucceeded"
+    run_id: str
+    output: str

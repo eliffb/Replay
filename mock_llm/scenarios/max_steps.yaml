@@ -1,0 +1,6 @@
+# Scenario C: the model never stops asking for a tool.
+repeat_last: true
+turns:
+  - tool_calls:
+      - name: echo
+        arguments: { text: "again" }

@@ -1,0 +1,9 @@
+# Realistic latency and failures, for manual experiments and load tests.
+latency: { distribution: lognormal, ms: 300, sigma: 0.6 }
+errors: { rate_429: 0.1, rate_500: 0.05, rate_timeout: 0.02, timeout_s: 40 }
+pad_content_chars: 500
+turns:
+  - tool_calls:
+      - name: echo
+        arguments: { text: "hello" }
+  - content: "Done. "

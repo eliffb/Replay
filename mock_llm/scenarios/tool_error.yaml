@@ -1,0 +1,6 @@
+# Scenario B: the tool fails, the model sees the error and still answers.
+turns:
+  - tool_calls:
+      - name: fake_http_get
+        arguments: { url: "https://example.test/missing" }
+  - content: "I could not fetch the page."

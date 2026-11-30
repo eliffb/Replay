@@ -1,0 +1,10 @@
+# Scenario A: one tool call, then a final answer.
+turns:
+  - tool_calls:
+      - name: echo
+        arguments: { text: "hello" }
+    input_tokens: 120
+    output_tokens: 25
+  - content: "The tool said: hello"
+    input_tokens: 180
+    output_tokens: 12
