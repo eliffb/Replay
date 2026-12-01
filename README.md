@@ -31,6 +31,19 @@ This project is under active development.
 The implementation follows a milestone-based development plan.
 Features will be documented as they are implemented and tested.
 
+## Quick Start
+
+```bash
+docker compose --profile core --profile ai up -d --build
+uv run replay db migrate
+uv run replay runs create "say hello" --model single_tool
+uv run replay worker --once
+uv run replay runs list
+```
+
+`.env.example` lists the settings; the API (`uvicorn replay.main:app`) needs a
+`.env` copied from it.
+
 ## License
 
 This project is licensed under the MIT License.

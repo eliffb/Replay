@@ -4,6 +4,7 @@ from uuid import UUID, uuid4  # noqa: TID251 - test fixtures only
 
 import psycopg
 import pytest
+from psycopg import sql
 from psycopg.types.json import Jsonb
 from testcontainers.community.postgres import PostgresContainer
 
@@ -21,6 +22,18 @@ def database_url() -> Iterator[str]:
         with psycopg.connect(url) as conn:
             apply_migrations(conn)
         yield url
+
+
+@pytest.fixture
+def fresh_database_url(database_url: str) -> str:
+    """An empty, migrated database: workers claim any pending run they see."""
+    name = f"test_{uuid4().hex}"
+    with psycopg.connect(database_url, autocommit=True) as conn:
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    url = f"{database_url.rsplit('/', 1)[0]}/{name}"
+    with psycopg.connect(url) as conn:
+        apply_migrations(conn)
+    return url
 
 
 @pytest.fixture

@@ -1,0 +1,10 @@
+# Slow answers, so you have time to kill the worker in the middle of a run.
+latency: { distribution: fixed, ms: 3000 }
+turns:
+  - tool_calls:
+      - name: echo
+        arguments: { text: "first" }
+  - tool_calls:
+      - name: echo
+        arguments: { text: "second" }
+  - content: "Both steps are done."

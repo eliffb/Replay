@@ -1,7 +1,7 @@
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 
 class EventBase(BaseModel):
@@ -15,6 +15,11 @@ class RunCreated(EventBase):
     event_type: Literal["RunCreated"] = "RunCreated"
     run_id: str
     input: dict[str, object] = Field(default_factory=dict)
+
+
+class RunStarted(EventBase):
+    event_type: Literal["RunStarted"] = "RunStarted"
+    run_id: str
 
 
 class StepStarted(EventBase):
@@ -72,3 +77,25 @@ class RunSucceeded(EventBase):
     event_type: Literal["RunSucceeded"] = "RunSucceeded"
     run_id: str
     output: str
+
+
+AnyEvent = Annotated[
+    RunCreated
+    | RunStarted
+    | StepStarted
+    | LlmRequested
+    | LlmResponded
+    | ToolRequested
+    | ToolResulted
+    | StepCompleted
+    | RunSucceeded
+    | RunFailed,
+    Field(discriminator="event_type"),
+]
+
+_EVENT_ADAPTER: TypeAdapter[AnyEvent] = TypeAdapter(AnyEvent)
+
+
+def parse_event(payload: object) -> AnyEvent:
+    """Turn a stored payload back into the matching event class."""
+    return _EVENT_ADAPTER.validate_python(payload)

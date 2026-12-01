@@ -19,3 +19,6 @@ wheels/
 htmlcov/
 
 .env
+
+# Tool sandbox of the local worker
+.sandbox/

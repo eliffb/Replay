@@ -1,0 +1,205 @@
+"""Rebuild a run's state from its events.
+
+`apply` and `fold` are pure: no I/O, no clock, no randomness, and the input
+state is never modified. The same events always give the same state.
+"""
+
+from collections.abc import Iterable
+
+from pydantic import BaseModel, ConfigDict
+
+from replay.events import (
+    EventBase,
+    LlmRequested,
+    LlmResponded,
+    RunCreated,
+    RunFailed,
+    RunStarted,
+    RunSucceeded,
+    StepCompleted,
+    StepStarted,
+    ToolRequested,
+    ToolResulted,
+)
+from replay.llm.types import LLMRequest, LLMResponse, Message, ToolCall
+from replay.state_machine import RunStatus, transition
+
+# Bump when RunState changes shape: older snapshots are then ignored.
+STATE_VERSION = 1
+
+
+class InvalidEventError(Exception):
+    """The event cannot follow the events before it."""
+
+
+class RunState(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    run_id: str
+    status: RunStatus = RunStatus.PENDING
+    messages: tuple[Message, ...] = ()
+    total_tokens: int = 0
+    output: str | None = None
+    error_class: str | None = None
+
+    # The current (or last) step.
+    step_no: int = 0
+    step_open: bool = False
+    request: LLMRequest | None = None
+    response: LLMResponse | None = None
+    requested_calls: tuple[str, ...] = ()
+    resolved_calls: tuple[str, ...] = ()
+
+    @property
+    def pending_calls(self) -> list[ToolCall]:
+        """Tool calls of the current response that have no result yet."""
+        if self.response is None:
+            return []
+        return [
+            call
+            for call in self.response.tool_calls
+            if call.id not in self.resolved_calls
+        ]
+
+
+def _require(condition: bool, event: EventBase, reason: str) -> None:
+    if not condition:
+        raise InvalidEventError(f"{event.event_type}: {reason}")
+
+
+def _initial_state(event: RunCreated) -> RunState:
+    prompt = event.input.get("prompt")
+    messages = (
+        (Message(role="user", content=prompt),) if isinstance(prompt, str) else ()
+    )
+    return RunState(run_id=event.run_id, messages=messages)
+
+
+def apply(state: RunState | None, event: EventBase) -> RunState:
+    """Return the state after `event`."""
+    if state is None:
+        if not isinstance(event, RunCreated):
+            raise InvalidEventError("The first event must be RunCreated")
+        return _initial_state(event)
+
+    _require(getattr(event, "run_id", None) == state.run_id, event, "wrong run_id")
+
+    if isinstance(event, RunStarted):
+        _require(state.status is RunStatus.PENDING, event, "run is not pending")
+        return state.model_copy(
+            update={"status": transition(state.status, RunStatus.RUNNING)}
+        )
+
+    _require(state.status is RunStatus.RUNNING, event, "run is not running")
+
+    if isinstance(event, RunFailed):
+        return state.model_copy(
+            update={
+                "status": transition(state.status, RunStatus.FAILED),
+                "error_class": event.error_class,
+            }
+        )
+
+    if isinstance(event, RunSucceeded):
+        _require(not state.step_open, event, "a step is still open")
+        return state.model_copy(
+            update={
+                "status": transition(state.status, RunStatus.SUCCEEDED),
+                "output": event.output,
+            }
+        )
+
+    if isinstance(event, StepStarted):
+        _require(not state.step_open, event, "a step is already open")
+        _require(event.step_no == state.step_no + 1, event, "wrong step number")
+        return state.model_copy(
+            update={
+                "step_no": event.step_no,
+                "step_open": True,
+                "request": None,
+                "response": None,
+                "requested_calls": (),
+                "resolved_calls": (),
+            }
+        )
+
+    if isinstance(
+        event, LlmRequested | LlmResponded | ToolRequested | StepCompleted
+    ):
+        _require(state.step_open, event, "no step is open")
+        _require(event.step_no == state.step_no, event, "wrong step number")
+
+    if isinstance(event, LlmRequested):
+        _require(state.request is None, event, "already requested")
+        return state.model_copy(
+            update={"request": LLMRequest.model_validate(event.request)}
+        )
+
+    if isinstance(event, LlmResponded):
+        _require(state.request is not None, event, "nothing was requested")
+        _require(state.response is None, event, "already answered")
+        response = LLMResponse.model_validate(event.response)
+        answer = Message(
+            role="assistant",
+            content=response.content,
+            tool_calls=response.tool_calls,
+            provider_metadata=response.provider_metadata,
+        )
+        return state.model_copy(
+            update={
+                "response": response,
+                "messages": (*state.messages, answer),
+                "total_tokens": state.total_tokens + response.usage.total_tokens,
+            }
+        )
+
+    if isinstance(event, ToolRequested):
+        pending = [call.id for call in state.pending_calls]
+        _require(event.tool_call_id in pending, event, "not a pending call")
+        _require(
+            event.tool_call_id not in state.requested_calls, event, "requested twice"
+        )
+        return state.model_copy(
+            update={
+                "requested_calls": (*state.requested_calls, event.tool_call_id),
+            }
+        )
+
+    if isinstance(event, ToolResulted):
+        _require(state.step_open, event, "no step is open")
+        _require(event.step_no == state.step_no, event, "wrong step number")
+        _require(
+            event.tool_call_id in state.requested_calls
+            and event.tool_call_id not in state.resolved_calls,
+            event,
+            "no open request for this call",
+        )
+        result = Message(
+            role="tool",
+            tool_call_id=event.tool_call_id,
+            content=str(event.result.get("content", "")),
+            is_error=event.is_error,
+        )
+        return state.model_copy(
+            update={
+                "resolved_calls": (*state.resolved_calls, event.tool_call_id),
+                "messages": (*state.messages, result),
+            }
+        )
+
+    if isinstance(event, StepCompleted):
+        _require(state.response is not None, event, "the model has not answered")
+        _require(not state.pending_calls, event, "tool calls are unresolved")
+        return state.model_copy(update={"step_open": False})
+
+    raise InvalidEventError(f"Unexpected event: {event.event_type}")
+
+
+def fold(events: Iterable[EventBase], initial: RunState | None = None) -> RunState:
+    """Apply events in order, starting from nothing or from a snapshot."""
+    state = initial
+    for event in events:
+        state = apply(state, event)
+    if state is None:
+        raise InvalidEventError("No events")
+    return state

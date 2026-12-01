@@ -10,6 +10,7 @@ ENV UV_LINK_MODE=copy
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 COPY mock_llm ./mock_llm
+COPY migrations ./migrations
 
 RUN uv sync --locked --no-dev
 

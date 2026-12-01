@@ -2,24 +2,29 @@ from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, HTTPException
-from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from replay.clock import SystemClock
 from replay.config import DATABASE_URL
-from replay.events import RunCreated
 from replay.idgen import SystemIdGen
 from replay.state_machine import RunStatus
-from replay.store.events import append_event
+from replay.store import runs
+from replay.worker.agent_loop import AgentConfig
 
 router = APIRouter()
 id_gen = SystemIdGen()
 clock = SystemClock()
 
 
+class RunInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str = Field(min_length=1)
+
+
 class CreateRunRequest(BaseModel):
-    agent_def: dict[str, object]
-    input: dict[str, object] = Field(default_factory=dict)
+    agent_def: AgentConfig
+    input: RunInput
 
 
 @router.post("/runs", status_code=201)
@@ -32,26 +37,11 @@ def create_run(request: CreateRunRequest) -> dict[str, str]:
 
     try:
         with psycopg.connect(DATABASE_URL) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO runs (
-                        id, status, agent_def, input,
-                        last_seq, created_at, updated_at
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    """,
-                    (
-                        run_id, RunStatus.PENDING.value,
-                        Jsonb(request.agent_def), Jsonb(request.input),
-                        0, now, now,
-                    ),
-                )
-
-            append_event(
+            runs.create_run(
                 conn,
                 run_id,
-                RunCreated(run_id=str(run_id), input=request.input),
+                request.agent_def.model_dump(mode="json"),
+                request.input.model_dump(mode="json"),
                 now,
             )
 

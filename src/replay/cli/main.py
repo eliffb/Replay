@@ -1,0 +1,133 @@
+"""The `replay` command line. Reads the database directly (SDK: week 11)."""
+
+import asyncio
+import json
+from uuid import UUID
+
+import psycopg
+import typer
+
+from replay.clock import SystemClock
+from replay.core.fold import InvalidEventError
+from replay.idgen import SystemIdGen
+from replay.logging import setup_logging
+from replay.migrate import MigrationError, apply_migrations
+from replay.settings import database_url
+from replay.store.events import RunNotFoundError
+from replay.store.runs import create_run, get_run, list_runs, load_events, load_state
+from replay.worker.agent_loop import AgentConfig
+from replay.worker.main import run_worker
+
+app = typer.Typer(help="Durable, replayable AI agent runs.", no_args_is_help=True)
+runs_app = typer.Typer(help="Create and inspect runs.", no_args_is_help=True)
+db_app = typer.Typer(help="Database maintenance.", no_args_is_help=True)
+app.add_typer(runs_app, name="runs")
+app.add_typer(db_app, name="db")
+
+
+def _connect() -> psycopg.Connection:
+    return psycopg.connect(database_url(), autocommit=True)
+
+
+def _not_found(run_id: UUID) -> typer.Exit:
+    typer.echo(f"Run not found: {run_id}", err=True)
+    return typer.Exit(code=1)
+
+
+@db_app.command("migrate")
+def migrate() -> None:
+    """Apply new SQL migrations."""
+    try:
+        with _connect() as conn:
+            names = apply_migrations(conn)
+    except MigrationError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(f"Applied: {', '.join(names) or 'nothing to do'}")
+
+
+@app.command()
+def worker(
+    once: bool = typer.Option(False, "--once", help="Exit when there is no work."),
+) -> None:
+    """Execute pending and unfinished runs."""
+    setup_logging()
+    asyncio.run(run_worker(once=once))
+
+
+@runs_app.command("create")
+def create(
+    prompt: str,
+    model: str = typer.Option("single_tool", help="Model or mock scenario name."),
+    max_steps: int = typer.Option(10, min=1),
+) -> None:
+    """Queue a new run."""
+    run_id = SystemIdGen().new_id()
+    config = AgentConfig(model=model, max_steps=max_steps)
+    with _connect() as conn:
+        create_run(
+            conn,
+            run_id,
+            config.model_dump(mode="json"),
+            {"prompt": prompt},
+            SystemClock().now(),
+        )
+    typer.echo(run_id)
+
+
+@runs_app.command("list")
+def list_command(limit: int = typer.Option(20, min=1)) -> None:
+    """Newest runs first."""
+    with _connect() as conn:
+        rows = list_runs(conn, limit)
+    for row in rows:
+        created = row.created_at.strftime("%Y-%m-%d %H:%M:%S")
+        typer.echo(f"{row.id}  {row.status:<16}  events={row.last_seq:<4} {created}")
+
+
+@runs_app.command("show")
+def show(run_id: UUID) -> None:
+    """Current state of one run, rebuilt from its events."""
+    try:
+        with _connect() as conn:
+            row = get_run(conn, run_id)
+            state = load_state(conn, run_id)
+    except RunNotFoundError:
+        raise _not_found(run_id) from None
+    except InvalidEventError as exc:
+        typer.echo(f"Unreadable history: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(f"id:      {row.id}")
+    typer.echo(f"status:  {state.status.value}")
+    typer.echo(f"model:   {row.agent_def.get('model')}")
+    typer.echo(f"steps:   {state.step_no}")
+    typer.echo(f"tokens:  {state.total_tokens}")
+    typer.echo(f"output:  {state.output}")
+    typer.echo(f"error:   {state.error_class}")
+
+
+@app.command()
+def events(run_id: UUID) -> None:
+    """The event history of one run."""
+    try:
+        with _connect() as conn:
+            get_run(conn, run_id)
+            history = load_events(conn, run_id)
+    except RunNotFoundError:
+        raise _not_found(run_id) from None
+    except InvalidEventError as exc:
+        typer.echo(f"Unreadable history: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    for seq, event in enumerate(history, start=1):
+        details = event.model_dump(
+            mode="json",
+            exclude={"event_type", "run_id", "schema_version", "request"},
+        )
+        typer.echo(
+            f"{seq:>3}  {event.event_type:<14} "
+            f"{json.dumps(details, ensure_ascii=False)}"
+        )
+
+
+if __name__ == "__main__":
+    app()
