@@ -22,6 +22,8 @@ Option 3, for runs only (no event sourcing elsewhere).
 - A snapshot of `RunState` is stored every 10 events. It is a cache: if its
   `state_version` is old or it cannot be parsed, all events are folded instead.
 - Single worker, enforced with a Postgres advisory lock, until leases (week 4).
+  *Superseded by [ADR-004](004-run-queue-and-leases.md): leases and fencing
+  tokens.*
 
 ## Consequences
 - Fast status queries without folding.

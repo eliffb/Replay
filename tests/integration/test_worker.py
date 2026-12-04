@@ -1,43 +1,34 @@
 """The worker against a real Postgres (needs Docker)."""
 
-from collections.abc import AsyncIterator, Iterator
-from datetime import UTC, datetime
-from pathlib import Path
+import asyncio
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-import httpx
 import psycopg
 import pytest
 
-from mock_llm.server import create_app
 from replay.clock import FakeClock
 from replay.core.fold import fold
-from replay.llm.mock import MockClient
 from replay.state_machine import RunStatus
-from replay.store.runs import claim_run, create_run, get_run, load_events, load_state
-from replay.tools.builtin import default_registry
-from replay.worker.runner import Worker, WorkerAlreadyRunningError
+from replay.store import leases
+from replay.store.runs import (
+    create_run,
+    find_runnable,
+    get_run,
+    load_events,
+    load_state,
+)
+from replay.worker.runner import Outcome, Worker
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
+MakeWorker = Callable[..., Worker]
+TTL = timedelta(seconds=30)
 
 
 @pytest.fixture
-def conn(fresh_database_url: str) -> Iterator[psycopg.Connection]:
-    with psycopg.connect(fresh_database_url, autocommit=True) as connection:
-        yield connection
-
-
-@pytest.fixture
-async def worker(conn: psycopg.Connection, tmp_path: Path) -> AsyncIterator[Worker]:
-    transport = httpx.ASGITransport(app=create_app())
-    async with httpx.AsyncClient(transport=transport, base_url="http://mock") as http:
-        yield Worker(
-            conn,
-            MockClient(http),
-            default_registry(tmp_path, {}),
-            FakeClock(NOW),
-            snapshot_every=4,
-        )
+def worker(make_worker: MakeWorker) -> Worker:
+    return make_worker()
 
 
 def _new_run(
@@ -112,31 +103,43 @@ async def test_unreadable_history_does_not_block_other_runs(
     assert load_state(conn, good).status is RunStatus.SUCCEEDED
 
 
-def test_skip_locked_passes_over_a_locked_run(
-    conn: psycopg.Connection, fresh_database_url: str
+async def test_finished_run_is_left_alone(
+    conn: psycopg.Connection, worker: Worker
 ) -> None:
+    run_id = _new_run(conn, 1)
+    await worker.run_once()
+    before = get_run(conn, run_id).last_seq
+
+    assert await worker.work_on(run_id) is Outcome.DONE
+    assert get_run(conn, run_id).last_seq == before
+
+
+async def test_unknown_run_is_reported_missing(worker: Worker) -> None:
+    assert await worker.work_on(UUID(int=404)) is Outcome.MISSING
+
+
+def test_leased_runs_are_not_offered(conn: psycopg.Connection) -> None:
     first, second = _new_run(conn, 1), _new_run(conn, 2)
+    assert leases.acquire(conn, first, "other", NOW, TTL) is not None
 
-    with psycopg.connect(fresh_database_url, autocommit=True) as other:
-        # Hold a lock on the oldest run, as a claim in progress would.
-        with conn.transaction():
-            conn.execute("SELECT 1 FROM runs WHERE id = %s FOR UPDATE", (first,))
-
-            assert claim_run(other, NOW) == second
+    assert find_runnable(conn, NOW) == [second]
+    # Once the lease runs out, the run is offered again.
+    assert find_runnable(conn, NOW + TTL) == [first, second]
 
 
-async def test_second_worker_is_refused(
-    worker: Worker, fresh_database_url: str, tmp_path: Path
+async def test_two_workers_on_one_run_execute_it_once(
+    conn: psycopg.Connection, make_worker: MakeWorker
 ) -> None:
-    await worker.lock()
+    run_id = _new_run(conn, 1)
+    clock = FakeClock(NOW)
+    first, second = make_worker("w1", clock), make_worker("w2", clock)
 
-    with psycopg.connect(fresh_database_url, autocommit=True) as other:
-        async with httpx.AsyncClient() as http:
-            second = Worker(
-                other,
-                MockClient(http),
-                default_registry(tmp_path, {}),
-                FakeClock(NOW),
-            )
-            with pytest.raises(WorkerAlreadyRunningError):
-                await second.lock(attempts=2, delay=0.01)
+    outcomes = await asyncio.gather(first.work_on(run_id), second.work_on(run_id))
+
+    # One does the work; the other finds it leased (or, if it was late, done).
+    assert outcomes.count(Outcome.WORKED) == 1
+    assert set(outcomes) <= {Outcome.WORKED, Outcome.BUSY, Outcome.DONE}
+    types = [event.event_type for event in load_events(conn, run_id)]
+    assert types.count("RunStarted") == 1
+    assert types.count("LlmRequested") == 2
+    assert types[-1] == "RunSucceeded"

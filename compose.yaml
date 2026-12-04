@@ -30,6 +30,9 @@ services:
   redis:
     image: redis:7
     container_name: replay-redis
+    # Append-only file: messages survive a Redis restart. Postgres stays the
+    # source of truth either way (the sweeper re-announces lost runs).
+    command: ["redis-server", "--appendonly", "yes"]
     profiles:
       - queue
     ports:

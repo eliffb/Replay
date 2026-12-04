@@ -12,6 +12,7 @@ from replay.core.fold import InvalidEventError
 from replay.idgen import SystemIdGen
 from replay.logging import setup_logging
 from replay.migrate import MigrationError, apply_migrations
+from replay.queue.publisher import run_publisher
 from replay.settings import database_url
 from replay.store.events import RunNotFoundError
 from replay.store.runs import create_run, get_run, list_runs, load_events, load_state
@@ -50,9 +51,18 @@ def migrate() -> None:
 def worker(
     once: bool = typer.Option(False, "--once", help="Exit when there is no work."),
 ) -> None:
-    """Execute pending and unfinished runs."""
+    """Execute runs from the Redis queue (--once: from Postgres, then exit)."""
     setup_logging()
     asyncio.run(run_worker(once=once))
+
+
+@app.command()
+def publisher(
+    once: bool = typer.Option(False, "--once", help="Publish the backlog and exit."),
+) -> None:
+    """Copy queued messages from the outbox to Redis; re-announce orphan runs."""
+    setup_logging()
+    run_publisher(once=once)
 
 
 @runs_app.command("create")

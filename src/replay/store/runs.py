@@ -1,6 +1,7 @@
 """Run storage: events are the history, `runs` and `steps` are current state.
 
-Both are written in one transaction, so they cannot disagree.
+Both are written in one transaction, so they cannot disagree. A worker's
+writes also carry its fencing token and fail once its lease is gone.
 """
 
 from collections.abc import Collection
@@ -31,7 +32,9 @@ from replay.events import (
     parse_event,
 )
 from replay.state_machine import RunStatus
+from replay.store import leases
 from replay.store.events import RunNotFoundError, append_event
+from replay.store.outbox import enqueue_run
 
 SNAPSHOT_EVERY = 10
 
@@ -81,6 +84,7 @@ def create_run(
         append_event(
             conn, run_id, RunCreated(run_id=str(run_id), input=run_input), now
         )
+        enqueue_run(conn, run_id, now)
 
 
 def get_run(conn: psycopg.Connection, run_id: UUID | str) -> RunRow:
@@ -143,9 +147,16 @@ def record_event(
     state: RunState,
     now: datetime,
     snapshot_every: int = SNAPSHOT_EVERY,
+    fencing_token: int | None = None,
 ) -> int:
-    """Append an event and update everything derived from it, atomically."""
+    """Append an event and update everything derived from it, atomically.
+
+    With a `fencing_token`, nothing is written unless that token still holds
+    a live lease on the run (I3); `LeaseLostError` is raised instead.
+    """
     with conn.transaction():
+        if fencing_token is not None:
+            leases.check(conn, run_id, fencing_token, now)
         seq = append_event(conn, run_id, event, now)
         conn.execute(
             "UPDATE runs SET status = %s WHERE id = %s",
@@ -178,33 +189,41 @@ def record_event(
     return seq
 
 
-def claim_run(
-    conn: psycopg.Connection, now: datetime, skip: Collection[UUID] = ()
-) -> UUID | None:
-    """Pick the next run to execute: unfinished ones first, then new ones.
+def find_runnable(
+    conn: psycopg.Connection,
+    now: datetime,
+    skip: Collection[UUID] = (),
+    limit: int = 10,
+) -> list[UUID]:
+    """Unfinished runs nobody holds a live lease on: interrupted ones first.
 
-    Taking over `running` runs is only safe because there is a single worker
-    (enforced by an advisory lock). Week 4 replaces this with leases.
+    Only a hint: the lease decides who actually gets a run.
     """
-    with conn.transaction():
-        row = conn.execute(
-            """
-            SELECT id, status FROM runs
-            WHERE status IN ('running', 'pending') AND NOT (id = ANY(%s::uuid[]))
-            ORDER BY (status = 'running') DESC, created_at, id
-            LIMIT 1
-            FOR UPDATE SKIP LOCKED
-            """,
-            (list(skip),),
-        ).fetchone()
-        if row is None:
-            return None
-        run_id: UUID = row[0]
-        if row[1] == RunStatus.PENDING.value:
+    rows = conn.execute(
+        """
+        SELECT r.id FROM runs r
+        WHERE r.status IN ('running', 'pending')
+          AND NOT (r.id = ANY(%s::uuid[]))
+          AND NOT EXISTS (
+              SELECT 1 FROM leases l WHERE l.run_id = r.id AND l.expires_at > %s)
+        ORDER BY (r.status = 'running') DESC, r.created_at, r.id
+        LIMIT %s
+        """,
+        (list(skip), now, limit),
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
+def start_run(
+    conn: psycopg.Connection, run_id: UUID, fencing_token: int, now: datetime
+) -> RunState:
+    """Current state of a leased run; a pending run gets `RunStarted` first."""
+    try:
+        state = load_state(conn, run_id)
+        if state.status is RunStatus.PENDING:
             event = RunStarted(run_id=str(run_id))
-            try:
-                state = apply(load_state(conn, run_id), event)
-            except InvalidEventError as exc:
-                raise BrokenRunError(run_id) from exc
-            record_event(conn, run_id, event, state, now)
-    return run_id
+            state = apply(state, event)
+            record_event(conn, run_id, event, state, now, fencing_token=fencing_token)
+    except InvalidEventError as exc:
+        raise BrokenRunError(run_id) from exc
+    return state

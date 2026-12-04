@@ -68,9 +68,7 @@ def mock_url() -> Iterator[str]:
 
 
 @pytest.fixture
-def start_worker(
-    fresh_database_url: str, mock_url: str, tmp_path: Path
-) -> StartWorker:
+def start_worker(fresh_database_url: str, mock_url: str, tmp_path: Path) -> StartWorker:
     def start(crash_at: str | None) -> Worker:
         env = {
             **os.environ,
@@ -93,6 +91,12 @@ def _create(url: str, model: str) -> None:
         create_run(
             conn, RUN_ID, {"model": model}, {"prompt": "go"}, SystemClock().now()
         )
+
+
+def _lease_runs_out(url: str) -> None:
+    """The killed worker cannot release its lease; let it expire, as time would."""
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute("UPDATE leases SET expires_at = '-infinity'")
 
 
 def _history(url: str) -> tuple[RunStatus, list[str], list[int]]:
@@ -130,6 +134,11 @@ def test_crash_at_named_point_then_restart(
     assert start_worker(crash_at).wait(timeout=60) == 137
     assert _history(fresh_database_url)[0] is RunStatus.RUNNING
 
+    # While the dead worker's lease is live, nobody may take the run over.
+    assert start_worker(None).wait(timeout=60) == 0
+    assert _history(fresh_database_url)[0] is RunStatus.RUNNING
+
+    _lease_runs_out(fresh_database_url)
     assert start_worker(None).wait(timeout=60) == 0
 
     status, types, seqs = _history(fresh_database_url)
@@ -145,13 +154,12 @@ def test_kill_during_a_slow_llm_call_then_restart(
     process = start_worker(None)
     try:
         # Wait until the second LLM call is in flight, then kill -9.
-        _wait_for(
-            lambda: _history(fresh_database_url)[1].count("LlmRequested") == 2
-        )
+        _wait_for(lambda: _history(fresh_database_url)[1].count("LlmRequested") == 2)
     finally:
         process.kill()
         process.wait(timeout=10)
 
+    _lease_runs_out(fresh_database_url)
     assert start_worker(None).wait(timeout=60) == 0
 
     status, types, seqs = _history(fresh_database_url)

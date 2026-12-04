@@ -87,6 +87,8 @@ uv run replay worker            # tool çalıştıktan hemen sonra ölür
 uv run replay events $id        # 6 event, sonuncusu ToolRequested
 
 Remove-Item Env:REPLAY_CRASH_AT
+# Hafta 4'ten beri: ölen worker'ın lease'i 30 sn daha geçerli, önce onu bekle
+Start-Sleep 31
 uv run replay worker --once     # kaldığı yerden devam
 uv run replay events $id        # 13 event, sonuncusu RunSucceeded
 ```
@@ -98,6 +100,9 @@ Bir de `--model slow` ile bir run açıp worker'ı `Ctrl+C` ile durdur: elindeki
 eylemi bitirip çıkar.
 
 ## Bilinen sınırlar
+
+(Hafta 3 sonundaki durum. Tek worker, advisory lock ve polling sınırları
+Hafta 4'te kalktı: [week4_mimari.md](week4_mimari.md).)
 
 - Yalnız **tek** worker; ölen worker'ın işini ancak yeni başlatılan alır
   (Hafta 4: lease, heartbeat).

@@ -1,50 +1,69 @@
-"""A single worker: claim a run from Postgres and drive it to the end."""
+"""A worker: take a run under a lease and drive it as far as it goes.
+
+Any number of workers may run side by side. Who works on a run is decided
+only by the lease in Postgres; every write carries the lease's fencing token,
+so a worker that lost its lease (paused, slow, cut off) cannot write (I3).
+"""
 
 import asyncio
+import contextlib
+import enum
 import logging
 from collections.abc import Callable
+from datetime import timedelta
 from uuid import UUID
 
 import psycopg
 from pydantic import ValidationError
+from redis import asyncio as aioredis
+from redis.exceptions import RedisError
 
 from replay.clock import Clock
 from replay.core.fold import InvalidEventError, RunState, apply
 from replay.events import EventBase, RunFailed
 from replay.faults import crash_point
 from replay.llm.client import LLMClient
+from replay.queue import streams
 from replay.state_machine import RunStatus
+from replay.store.events import RunNotFoundError
+from replay.store.leases import Lease, LeaseLostError, acquire, release, renew
 from replay.store.runs import (
     SNAPSHOT_EVERY,
     BrokenRunError,
-    claim_run,
+    find_runnable,
     get_run,
     load_state,
     record_event,
+    start_run,
 )
 from replay.tools.registry import ToolRegistry
 from replay.worker.agent_loop import AgentConfig, drive
 
 logger = logging.getLogger(__name__)
 
-# Any constant works; it only has to be the same for every worker.
-_WORKER_LOCK_KEY = 7_265_001
+StopCheck = Callable[[], bool]
 
 
-class WorkerAlreadyRunningError(Exception):
-    pass
+class Outcome(enum.Enum):
+    WORKED = "worked"  # the run reached its end
+    STOPPED = "stopped"  # asked to stop; the run is still unfinished
+    DONE = "done"  # the run had already ended; nothing to do
+    BUSY = "busy"  # another worker holds the lease
+    LOST = "lost"  # our lease ran out while working; another worker took over
+    BROKEN = "broken"  # the stored history is unreadable
+    MISSING = "missing"  # no such run
 
 
 class PostgresSink:
     def __init__(
         self,
         conn: psycopg.Connection,
-        run_id: UUID,
+        lease: Lease,
         clock: Clock,
         snapshot_every: int,
     ) -> None:
         self._conn = conn
-        self._run_id = run_id
+        self._lease = lease
         self._clock = clock
         self._snapshot_every = snapshot_every
 
@@ -54,11 +73,12 @@ class PostgresSink:
         await asyncio.to_thread(
             record_event,
             self._conn,
-            self._run_id,
+            self._lease.run_id,
             event,
             state,
             self._clock.now(),
             self._snapshot_every,
+            self._lease.token,
         )
         crash_point(f"after:{event.event_type}")
 
@@ -67,106 +87,224 @@ class Worker:
     def __init__(
         self,
         conn: psycopg.Connection,
+        lease_conn: psycopg.Connection,
         llm: LLMClient,
         tools: ToolRegistry,
         clock: Clock,
+        worker_id: str,
+        *,
+        lease_ttl: timedelta = timedelta(seconds=30),
+        heartbeat_seconds: float | None = None,
         snapshot_every: int = SNAPSHOT_EVERY,
     ) -> None:
-        # `conn` must be in autocommit mode; transactions are explicit.
+        # Both connections must be in autocommit mode; transactions are
+        # explicit. The heartbeat has its own connection so that it never
+        # lands inside a transaction of the run.
         self._conn = conn
+        self._lease_conn = lease_conn
         self._llm = llm
         self._tools = tools
         self._clock = clock
+        self._worker_id = worker_id
+        self._lease_ttl = lease_ttl
+        self._heartbeat_seconds = (
+            heartbeat_seconds
+            if heartbeat_seconds is not None
+            else lease_ttl.total_seconds() / 3
+        )
         self._snapshot_every = snapshot_every
         self._broken: set[UUID] = set()
 
-    async def lock(self, attempts: int = 20, delay: float = 0.5) -> None:
-        """Refuse to run next to another worker.
+    # One run ---------------------------------------------------------------
 
-        A Postgres advisory lock belongs to the connection, so it is released
-        automatically when a worker dies. We retry briefly because the server
-        may need a moment to notice that.
-        """
-        for _ in range(attempts):
-            row = self._conn.execute(
-                "SELECT pg_try_advisory_lock(%s)", (_WORKER_LOCK_KEY,)
-            ).fetchone()
-            if row is not None and row[0]:
-                return
-            await asyncio.sleep(delay)
-        raise WorkerAlreadyRunningError("Another worker holds the lock")
-
-    async def run_once(
-        self, should_stop: Callable[[], bool] = lambda: False
-    ) -> UUID | None:
-        """Work on one run. Returns its id, or None if there is nothing to do."""
+    async def work_on(
+        self, run_id: UUID, should_stop: StopCheck = lambda: False
+    ) -> Outcome:
+        """Lease the run, drive it, release it. Safe to call for any run id,
+        any number of times, from any number of workers."""
+        if run_id in self._broken:
+            return Outcome.BROKEN
         try:
-            run_id = await asyncio.to_thread(
-                claim_run, self._conn, self._clock.now(), self._broken
+            lease = await asyncio.to_thread(
+                acquire,
+                self._lease_conn,
+                run_id,
+                self._worker_id,
+                self._clock.now(),
+                self._lease_ttl,
+            )
+        except RunNotFoundError:
+            return Outcome.MISSING
+        if lease is None:
+            return Outcome.BUSY
+
+        lost = asyncio.Event()
+        heartbeat = asyncio.create_task(self._heartbeat(lease, lost))
+        try:
+            return await self._run_leased(lease, lambda: should_stop() or lost.is_set())
+        except LeaseLostError:
+            logger.warning("Lost the lease on run %s; another worker owns it", run_id)
+            return Outcome.LOST
+        finally:
+            heartbeat.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await heartbeat
+            try:
+                await asyncio.to_thread(
+                    release, self._lease_conn, lease, self._clock.now()
+                )
+            except psycopg.Error:
+                logger.warning("Could not release run %s; it will expire", run_id)
+
+    async def _heartbeat(self, lease: Lease, lost: asyncio.Event) -> None:
+        """Extend the lease while we work. It only runs if the event loop is
+        free, so blocking calls must go through `asyncio.to_thread`."""
+        while True:
+            await asyncio.sleep(self._heartbeat_seconds)
+            try:
+                alive = await asyncio.to_thread(
+                    renew, self._lease_conn, lease, self._clock.now(), self._lease_ttl
+                )
+            except psycopg.Error:
+                logger.warning("Heartbeat for run %s failed", lease.run_id)
+                continue  # Retry; if this goes on, the lease runs out.
+            if not alive:
+                lost.set()
+                return
+
+    async def _run_leased(self, lease: Lease, should_stop: StopCheck) -> Outcome:
+        run_id = lease.run_id
+        try:
+            state = await asyncio.to_thread(
+                start_run, self._conn, run_id, lease.token, self._clock.now()
             )
         except BrokenRunError as exc:
             # Expected for damaged data: the reason is enough, no traceback.
-            logger.error("Skipping run %s: %s", exc.run_id, exc.__cause__)
-            self._broken.add(exc.run_id)
-            return exc.run_id
-        if run_id is None:
-            return None
+            logger.error("Skipping run %s: %s", run_id, exc.__cause__)
+            self._broken.add(run_id)
+            return Outcome.BROKEN
+        if state.status is not RunStatus.RUNNING:
+            return Outcome.DONE
 
         logger.info("Working on run %s", run_id)
         try:
-            await self._execute(run_id, should_stop)
+            state = await self._execute(lease, state, should_stop)
+        except LeaseLostError:
+            raise
         except InvalidEventError as exc:
             # The history itself is unreadable: nothing safe to append.
             logger.error("Skipping run %s: %s", run_id, exc)
             self._broken.add(run_id)
+            return Outcome.BROKEN
         except psycopg.DataError:
             logger.exception("Run %s produced data Postgres rejects", run_id)
-            await self._fail(run_id, "UnstorableEvent", "An event cannot be stored")
+            await self._fail(lease, "UnstorableEvent", "An event cannot be stored")
+            return Outcome.WORKED
         except psycopg.Error:
-            raise  # Database trouble: stop; a restart resumes the run.
+            raise  # Database trouble: stop; the run continues after a restart.
         except Exception:
             logger.exception("Run %s crashed the engine", run_id)
-            await self._fail(run_id, "InternalError", "Unexpected engine error")
-        return run_id
+            await self._fail(lease, "InternalError", "Unexpected engine error")
+            return Outcome.WORKED
+        if state.status is RunStatus.RUNNING:
+            return Outcome.STOPPED
+        return Outcome.WORKED
 
-    async def _execute(self, run_id: UUID, should_stop: Callable[[], bool]) -> None:
-        row = await asyncio.to_thread(get_run, self._conn, run_id)
-        state = await asyncio.to_thread(load_state, self._conn, run_id)
+    async def _execute(
+        self, lease: Lease, state: RunState, should_stop: StopCheck
+    ) -> RunState:
+        row = await asyncio.to_thread(get_run, self._conn, lease.run_id)
         try:
             config = AgentConfig.model_validate(row.agent_def)
         except ValidationError as exc:
-            await self._fail(run_id, "InvalidRunDefinition", str(exc))
-            return
+            return await self._fail(lease, "InvalidRunDefinition", str(exc))
         if not state.messages:
-            await self._fail(
-                run_id, "InvalidRunDefinition", "input.prompt must be a string"
+            return await self._fail(
+                lease, "InvalidRunDefinition", "input.prompt must be a string"
             )
-            return
 
-        sink = PostgresSink(self._conn, run_id, self._clock, self._snapshot_every)
+        sink = PostgresSink(self._conn, lease, self._clock, self._snapshot_every)
         state = await drive(state, config, self._llm, self._tools, sink, should_stop)
-        logger.info("Run %s is %s", run_id, state.status.value)
+        logger.info("Run %s is %s", lease.run_id, state.status.value)
+        return state
 
-    async def _fail(self, run_id: UUID, error_class: str, message: str) -> None:
-        state = await asyncio.to_thread(load_state, self._conn, run_id)
+    async def _fail(self, lease: Lease, error_class: str, message: str) -> RunState:
+        state = await asyncio.to_thread(load_state, self._conn, lease.run_id)
         if state.status is not RunStatus.RUNNING:
-            return
+            return state
         event = RunFailed(
-            run_id=str(run_id), error_class=error_class, error_message=message
+            run_id=str(lease.run_id), error_class=error_class, error_message=message
         )
-        sink = PostgresSink(self._conn, run_id, self._clock, self._snapshot_every)
-        await sink.append(event, apply(state, event))
+        state = apply(state, event)
+        sink = PostgresSink(self._conn, lease, self._clock, self._snapshot_every)
+        await sink.append(event, state)
+        return state
+
+    # Without a queue: look in Postgres --------------------------------------
+
+    async def run_once(self, should_stop: StopCheck = lambda: False) -> UUID | None:
+        """Work on one run found in Postgres. None if there is nothing to do."""
+        candidates = await asyncio.to_thread(
+            find_runnable, self._conn, self._clock.now(), self._broken
+        )
+        for run_id in candidates:
+            if await self.work_on(run_id, should_stop) is not Outcome.BUSY:
+                return run_id
+        return None
+
+    async def drain(self, should_stop: StopCheck) -> None:
+        """Work until Postgres has no unowned, unfinished run (`--once`)."""
+        while not should_stop():
+            if await self.run_once(should_stop) is None:
+                return
+
+    # With the queue: Redis Streams -------------------------------------------
 
     async def serve(
         self,
-        should_stop: Callable[[], bool],
-        once: bool = False,
-        poll_seconds: float = 1.0,
+        redis: aioredis.Redis,
+        should_stop: StopCheck,
+        block_ms: int = 1000,
+        claim_idle_ms: int = 60_000,
     ) -> None:
-        """Process runs until asked to stop (or, with `once`, until idle)."""
-        await self.lock()
+        """Consume run messages until asked to stop.
+
+        A message is acknowledged once handling it needs nothing more from
+        us. If we die first, it stays pending and another worker claims it
+        after `claim_idle_ms`. The publisher's sweeper covers everything else.
+        """
+        delay = 1.0
+        group_ready = False
         while not should_stop():
-            if await self.run_once(should_stop) is None:
-                if once:
-                    return
-                await asyncio.sleep(poll_seconds)
+            try:
+                if not group_ready:
+                    await streams.ensure_group(redis)
+                    group_ready = True
+                messages = await streams.claim_stale(
+                    redis, self._worker_id, claim_idle_ms
+                ) or await streams.read_new(redis, self._worker_id, block_ms)
+            except RedisError as exc:
+                # Postgres still has everything; just wait for Redis.
+                logger.warning("Redis unavailable (%s); retrying in %.0fs", exc, delay)
+                group_ready = False
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 30.0)
+                continue
+            delay = 1.0
+            for message in messages:
+                await self._handle(redis, message, should_stop)
+
+    async def _handle(
+        self, redis: aioredis.Redis, message: streams.Message, should_stop: StopCheck
+    ) -> None:
+        if message.run_id is None:
+            logger.warning("Dropping unreadable message %s", message.id)
+            outcome = Outcome.MISSING
+        else:
+            outcome = await self.work_on(message.run_id, should_stop)
+        if outcome is Outcome.STOPPED:
+            return  # Leave it pending: another worker picks it up.
+        try:
+            await streams.ack(redis, message)
+        except RedisError:
+            logger.warning("Could not acknowledge %s; it may come again", message.id)
