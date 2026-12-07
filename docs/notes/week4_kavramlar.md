@@ -110,12 +110,14 @@ sanabilir. Çözüm: NTP, yeterli pay ve her durumda fencing.
 - Martin Kleppmann, "How to do distributed locking":
   <https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html>
   (fencing token'ın çıktığı yazı)
-- Brandur'un outbox / Postgres iş kuyruğu yazıları: <https://brandur.org/>
-  (ör. "Transactionally Staged Job Drains in Postgres")
+- Brandur, "Transactionally Staged Job Drains in Postgres":
+  <https://brandur.org/job-drain>
+- Brandur, "Postgres Job Queues & Failure By MVCC":
+  <https://www.brandur.org/postgres-queues>
 - *Designing Data-Intensive Applications*, Bölüm 8 (dağıtık sistemlerin
   sorunları: saatler, duraklamalar, "gerçek" çoğunluk kararıdır)
 
-Linkleri bu notu yazarken açıp doğrulamadım; açılmayan olursa başlığıyla arat.
+Her kaynaktan ne öğrenmen gerektiği: [week4_okumalar.md](week4_okumalar.md).
 
 ## Günlük sorusu (plandan)
 
