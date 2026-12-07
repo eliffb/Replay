@@ -28,6 +28,7 @@ from replay.llm.ratelimit import RateLimitedClient, TokenBucket
 from replay.logging import setup_logging
 from replay.settings import database_url, env, redis_url
 from replay.tools.builtin import default_registry
+from replay.tools.mcp import load_config, register_mcp_tools
 from replay.worker.runner import Worker
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,10 @@ async def run_worker(once: bool = False) -> None:
         "" if provider == "gemini" else env("LLM_BASE_URL", "http://localhost:8001")
     )
     tools = default_registry(Path(env("REPLAY_SANDBOX", ".sandbox")), {})
+
+    mcp_config = env("REPLAY_MCP_CONFIG", "")
+    if mcp_config:
+        await register_mcp_tools(tools, load_config(Path(mcp_config)))
 
     worker_id = f"{socket.gethostname()}-{os.getpid()}"
     lease_ttl = timedelta(seconds=float(env("REPLAY_LEASE_SECONDS", "30")))

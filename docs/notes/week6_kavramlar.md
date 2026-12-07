@@ -23,7 +23,7 @@ yapabilir?"** sorusudur.
 ## 2. En az yetki (least privilege)
 
 Agent'a işini yapacak kadar tool ver. Projede: `allowed_tools`. Liste yoksa
-yalnız dünyayı değiştirmeyen tool'lar. Varsayılan **kapalı**: unutmak
+yalnız dışarıya hiç dokunmayan (`none`) tool'lar. Varsayılan **kapalı**: unutmak
 güvenli tarafa düşer.
 
 ## 3. Lethal trifecta

@@ -158,7 +158,9 @@ def default_registry(sandbox_root: Path, pages: Mapping[str, str]) -> ToolRegist
     registry = ToolRegistry()
     registry.register(echo_tool())
     registry.register(fake_http_get_tool(pages))
-    registry.register(sandbox_write_file_tool(sandbox_root))
+    # In a folder of its own: an agent must not be able to rewrite the ledgers
+    # that fake_payment consults to answer "did I already charge?".
+    registry.register(sandbox_write_file_tool(sandbox_root / "files"))
     registry.register(fake_payment_tool(sandbox_root / "payments.log"))
     registry.register(fake_email_tool(sandbox_root / "emails.log"))
     return registry

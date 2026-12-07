@@ -55,6 +55,7 @@ from replay.tools.registry import (
     UnknownToolError,
     idempotency_key,
 )
+from replay.tools.untrusted import NOTE, mark_untrusted
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,7 @@ class AgentConfig(BaseModel):
     max_attempts: int = Field(default=5, ge=1)
     retry_base_seconds: float = Field(default=1.0, ge=0)
     retry_max_seconds: float = Field(default=60.0, ge=0)
-    # Permissions (replay.tools.policy). None: only tools that change nothing.
+    # Permissions (replay.tools.policy). None: only tools of risk "none".
     allowed_tools: list[str] | None = None
     approval_risks: list[SideEffect] = Field(
         default_factory=lambda: [SideEffect.DESTRUCTIVE]
@@ -328,17 +329,18 @@ async def drive(
         elif response is None:
             request = state.request
             if request is None:
+                # The model only hears about tools it may use.
+                offered = [
+                    spec
+                    for spec in tools.specs()
+                    if judge(spec.name)[1].decision is not Decision.DENY
+                ]
                 request = LLMRequest(
                     model=config.model,
-                    system=config.system,
+                    system=_system_prompt(config.system, bool(offered)),
                     max_tokens=config.max_tokens,
-                    messages=list(state.messages),
-                    # The model only hears about tools it may use.
-                    tools=[
-                        spec
-                        for spec in tools.specs()
-                        if judge(spec.name)[1].decision is not Decision.DENY
-                    ],
+                    messages=[_as_sent(message) for message in state.messages],
+                    tools=offered,
                 )
                 await emit(
                     LlmRequested(
@@ -412,6 +414,20 @@ def _find_tool(tools: ToolRegistry, name: str) -> Tool | None:
         return tools.get(name)
     except UnknownToolError:
         return None
+
+
+def _system_prompt(system: str | None, has_tools: bool) -> str | None:
+    if not has_tools:
+        return system
+    return NOTE if system is None else f"{system}\n\n{NOTE}"
+
+
+def _as_sent(message: Message) -> Message:
+    """Tool output goes to the model marked as data, never as it came."""
+    if message.role != "tool":
+        return message
+    content = mark_untrusted(message.content or "")
+    return message.model_copy(update={"content": content})
 
 
 def _redacted(arguments: dict[str, object]) -> dict[str, object]:

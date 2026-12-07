@@ -1,0 +1,12 @@
+# A local tool and MCP tools in one run (needs REPLAY_MCP_CONFIG).
+turns:
+  - tool_calls:
+      - name: issues__get_issue
+        arguments: { number: 1 }
+  - tool_calls:
+      - name: echo
+        arguments: { text: "reproduced" }
+  - tool_calls:
+      - name: issues__add_comment
+        arguments: { number: 1, body: "I can reproduce this." }
+  - content: "Commented on issue #1."

@@ -24,8 +24,9 @@ class Verdict:
     reason: str
 
 
-# Tools that change nothing may be used without being listed.
-_HARMLESS = (SideEffect.NONE, SideEffect.READ)
+# Only tools that touch nothing outside may be used without being listed. A
+# "read" can carry data out (the URL of a GET), so it must be listed too.
+_HARMLESS = (SideEffect.NONE,)
 
 
 def evaluate(
@@ -37,7 +38,8 @@ def evaluate(
     """`risk` is None for a tool that does not exist.
 
     With an allow-list only the listed tools may run. Without one, only tools
-    that change nothing may. A risk in `approval_risks` needs a human as well.
+    with no effect at all (risk none) may. A risk in `approval_risks` needs a
+    human as well.
     """
     if risk is None:
         return Verdict(Decision.DENY, f"{tool_name} is not a registered tool")

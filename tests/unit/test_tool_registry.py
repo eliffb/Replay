@@ -43,7 +43,7 @@ async def test_invalid_arguments_never_reach_the_handler(
     with pytest.raises(InvalidToolArgumentsError):
         await registry.execute("sandbox_write_file", {"path": "a.txt"}, CONTEXT)
 
-    assert not (tmp_path / "sandbox" / "a.txt").exists()
+    assert not (tmp_path / "sandbox" / "files" / "a.txt").exists()
 
 
 async def test_unknown_tool(registry: ToolRegistry) -> None:
@@ -63,7 +63,7 @@ async def test_write_inside_sandbox(registry: ToolRegistry, tmp_path: Path) -> N
         "sandbox_write_file", {"path": "notes/a.txt", "content": "ok"}, CONTEXT
     )
 
-    written = tmp_path / "sandbox" / "notes" / "a.txt"
+    written = tmp_path / "sandbox" / "files" / "notes" / "a.txt"
     assert written.read_text(encoding="utf-8") == "ok"
 
 

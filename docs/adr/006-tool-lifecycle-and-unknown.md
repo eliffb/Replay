@@ -71,7 +71,7 @@ Option 2 for both.
   returns `allow`, `deny` or `require_approval`. It does not look at the
   arguments: there are no argument rules yet.
 - With an allow-list only listed tools run. Without one, only tools whose risk
-  is `none` or `read`. Risks in `approval_risks` (default: `destructive`) also
+  is `none` (changed in week 7: a `read` can carry data out). Risks in `approval_risks` (default: `destructive`) also
   need a person. Denied tools are not offered to the model.
 - A refusal is recorded as `ToolDenied` with a reason and who refused, and the
   model gets it as an error result.

@@ -19,10 +19,17 @@ untrusted content, and a way to send data out (the "lethal trifecta", a term by
 Simon Willison). The policy limits which tools an agent has; it does not track
 this combination.
 
-## Known gaps in the current tools
-- `read` tools run without being listed. That is acceptable for `fake_http_get`
-  (no network). A real HTTP GET can carry data out in the URL and must not be
-  allowed by default.
-- `sandbox_write_file` can overwrite `payments.log`, which `fake_payment` uses
-  to answer "did I already charge?". An agent holding both could undo that
-  check. A real tool's record must be out of other tools' reach.
+## MCP servers
+| Risk | Defence today | Left open |
+|---|---|---|
+| Server offers more than we want | Only tools listed in the config exist | |
+| Server calls a destructive tool "read only" | Its annotations are ignored; unstated risk is `destructive` | A wrong risk in our config |
+| Hostile description or schema steers the model | Description can be overridden; outside `$ref` refused | The schema's own texts |
+| Server reads our secrets | Minimal environment | It runs as our user and can read files |
+
+An MCP server over stdio is a program we run. Adding one means trusting its
+code with everything our user account can do.
+
+## Test results
+Twenty injection scenarios with a model that obeys the hostile text:
+[README](../README.md#prompt-injection).

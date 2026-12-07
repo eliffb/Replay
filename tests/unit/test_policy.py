@@ -15,12 +15,13 @@ DESTRUCTIVE_ASKS = [SideEffect.DESTRUCTIVE]
 @pytest.mark.parametrize(
     ("allowed", "approval", "risk", "expected"),
     [
-        # No allow-list: only tools that change nothing.
+        # No allow-list: only tools without any effect.
         (None, DESTRUCTIVE_ASKS, SideEffect.NONE, ALLOW),
-        (None, DESTRUCTIVE_ASKS, SideEffect.READ, ALLOW),
+        (None, DESTRUCTIVE_ASKS, SideEffect.READ, DENY),
         (None, DESTRUCTIVE_ASKS, SideEffect.WRITE, DENY),
         (None, DESTRUCTIVE_ASKS, SideEffect.DESTRUCTIVE, DENY),
         (None, [], SideEffect.WRITE, DENY),
+        (None, [], SideEffect.READ, DENY),
         # Listed.
         (["t"], DESTRUCTIVE_ASKS, SideEffect.NONE, ALLOW),
         (["t"], DESTRUCTIVE_ASKS, SideEffect.WRITE, ALLOW),

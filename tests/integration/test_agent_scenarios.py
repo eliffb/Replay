@@ -87,7 +87,8 @@ async def test_recorded_request_is_not_changed_by_later_steps(
 async def test_scenario_b_tool_error_goes_back_to_the_model(
     llm: MockClient, tools: ToolRegistry
 ) -> None:
-    result = await _run(llm, tools, AgentConfig(model="tool_error"))
+    config = AgentConfig(model="tool_error", allowed_tools=["fake_http_get"])
+    result = await _run(llm, tools, config)
 
     assert result.status is RunStatus.SUCCEEDED
     tool_event = next(e for e in result.events if isinstance(e, ToolResulted))

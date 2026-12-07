@@ -1,0 +1,10 @@
+# MCP servers a worker may use:  REPLAY_MCP_CONFIG=examples/mcp.yaml
+# Only the tools listed here exist for agents, as <server>__<tool>.
+servers:
+  issues:
+    command: [python, examples/issues_server.py]
+    tools:
+      list_issues: { risk: read, idempotent: true }
+      get_issue: { risk: read, idempotent: true }
+      add_comment: { risk: write, idempotent: false }
+      # delete_issue is offered by the server and deliberately left out.

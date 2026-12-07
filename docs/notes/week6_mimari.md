@@ -96,8 +96,8 @@ senaryosu sabit. Gerçeği model cevabından değil event'lerden oku.
 - `LlmRequested`/`LlmResponded` gizlenmiyor; `replay events` çıktısında model
   cevabındaki argümanlar açık görünür.
 - Alan adı eşleşmesi fazla gizleyebilir (adında `token` geçen her alan).
-- `read` tool'ları listesiz çalışır; gerçek bir HTTP tool'u için bu yanlış olur.
-- `sandbox_write_file` ödeme defterinin üzerine yazabilir.
+- ~~`read` tool'ları listesiz çalışır~~ ve ~~dosya yazma ödeme defterini
+  ezebilir~~: Hafta 7'de kapandı ([week7_mimari.md](week7_mimari.md)).
 - Süre dolması publisher çalışıyorsa işler.
 - Worker soruyu sorup lease'i bırakmadan cevap verirsen devamı ~60 sn gecikir.
 - `approvals approve <run>` o an açık olan soruyu cevaplar; önce `list`.

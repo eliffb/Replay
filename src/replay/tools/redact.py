@@ -17,6 +17,11 @@ _SECRET_VALUES = re.compile(
 )
 
 
+# Characters a person cannot see but a model reads: Unicode "tags" can spell
+# out hidden instructions, bidi overrides reorder what is shown.
+_INVISIBLE = re.compile("[\U000e0000-\U000e007f\u202a-\u202e\u2066-\u2069]")
+
+
 def redact_arguments(value: object) -> object:
     """A copy with the values of secret-looking names hidden, at any depth."""
     if isinstance(value, dict):
@@ -35,6 +40,7 @@ def redact_arguments(value: object) -> object:
 
 def clean_result(content: str, limit: int = MAX_RESULT_CHARS) -> str:
     """What the model gets and the log keeps of a tool's output."""
+    content = _INVISIBLE.sub("", content)
     # Postgres jsonb cannot store NUL characters.
     content = _SECRET_VALUES.sub(REDACTED, content.replace("\x00", "�"))
     if len(content) <= limit:

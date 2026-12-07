@@ -18,6 +18,7 @@ from replay.llm.client import LLMClient
 from replay.llm.mock import MockClient
 from replay.migrate import apply_migrations
 from replay.tools.builtin import default_registry
+from replay.tools.registry import ToolRegistry
 from replay.worker.runner import Worker
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -103,6 +104,7 @@ def make_worker(
         worker_id: str = "w1",
         clock: Clock | None = None,
         llm: LLMClient | None = None,
+        tools: ToolRegistry | None = None,
         **options: object,
     ) -> Worker:
         conn, lease_conn = (
@@ -113,7 +115,7 @@ def make_worker(
             conn,
             lease_conn,
             llm or mock_llm,
-            default_registry(tmp_path, {}),
+            tools or default_registry(tmp_path, {}),
             clock or FakeClock(NOW),
             worker_id,
             snapshot_every=4,
