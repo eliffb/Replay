@@ -106,7 +106,7 @@ karıştırıyor; gerçek şekil yorumlarda yazılı.
 ```python
 serve:
     döngü:
-        15 sn'de bir: sweep_once
+        15 sn'de bir: sweep_once         # süresi geçen onayları da reddeder
         publish_once                     # bir batch
         RedisError → bekleme süresini 1 sn'den 30 sn'ye kadar ikiye katla
         gönderecek bir şey yoksa: 0,2 sn uyu

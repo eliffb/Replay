@@ -60,6 +60,11 @@ deneyebilir. Beklenmeyen bir istisna (tool'da bug) ise loglanır; mesajda yalnı
 "Tool X failed unexpectedly" yazar, iç detay sızdırılmaz. İdempotent olmayan
 tool'da bu durum belirsiz sayılır (Bölüm 16).
 
+Kimin hangi tool'u çağırabileceğine registry **karışmaz**: o karar
+`tools/policy.py`'de (Hafta 6, [Bölüm 17](17_izin_onay.md)). `side_effect`
+orada risk seviyesi olarak kullanılır. Tool sonuçları kaydedilmeden önce
+`tools/redact.py`'den geçer.
+
 ## 3. Yerleşik tool'lar: `tools/builtin.py`
 
 | Tool | Yan etki | İdempotent | Not |

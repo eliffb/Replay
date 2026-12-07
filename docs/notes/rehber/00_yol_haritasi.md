@@ -4,7 +4,7 @@ Bu rehber, projeyi **sen yazmışsın gibi** bilmen için. Haftalık notlar
 (`week*_kavramlar.md`, `week*_mimari.md`) "ne yaptık" sorusunu cevaplıyor. Bu
 rehber ise "sıfırdan yazsaydım hangi sırayla, neyi neden yazardım?" sorusunu.
 
-**Kapsam:** Hafta 5 sonu. Projeye eklenen her şeyle birlikte
+**Kapsam:** Hafta 6 sonu. Projeye eklenen her şeyle birlikte
 bu rehber de güncellenir: değişen dosyanın bölümü düzeltilir, yeni bir katman
 gelirse yeni numaralı bölüm açılır ve aşağıdaki tabloya eklenir.
 
@@ -41,8 +41,9 @@ anlatabilmek ve testlerinden birini bozup neden bozulduğunu söyleyebilmek.
 | 14 | [Final sınavı](14_final.md) | hepsi | |
 | 15 | [Çalıştırarak öğren (lab)](15_calistirarak_ogren.md) | çalışan sistem | 4–5 |
 | 16 | [Idempotency, UNKNOWN, retry, DLQ](16_idempotency_retry_dlq.md) | `store/tool_executions.py`, `retry.py`, `llm/ratelimit.py` | 5 |
+| 17 | [İzin ve insan onayı](17_izin_onay.md) | `tools/policy.py`, `tools/redact.py`, `store/approvals.py` | 6 |
 
-Yazılış sırasıyla okuyacaksan 16'yı 11'den sonra oku.
+Yazılış sırasıyla okuyacaksan 16 ve 17'yi 11'den sonra oku.
 
 ## Tek cümlede proje
 
@@ -69,7 +70,7 @@ sürdürebildiği bir motor.
         drive: döngü
             duruma bak → bir eylem seç → event'i yaz (token kontrolüyle) → uygula
             StepStarted, LlmRequested, [LLM'e git], LlmResponded,
-            ToolRequested, claim, [tool'u çalıştır], ToolResulted, StepCompleted, ...
+            ToolRequested, izin kontrolü, claim, [tool'u çalıştır], ToolResulted, StepCompleted, ...
             RunSucceeded
         release lease
    └─ XACK
@@ -88,6 +89,7 @@ sürdürebildiği bir motor.
 | Worker donup geri gelir (zombi) | Yazmaya çalışınca fencing token reddeder (I3) |
 | Tool yan etkisinden sonra ölür | Sonuç `UNKNOWN`: idempotentse tekrar, reconcile varsa sor, yoksa insana sor (I2) |
 | LLM 429/500 verir | `RetryScheduled`: backoff sonrası tekrar; 5 denemede `dead` |
+| Onay beklerken worker'lar ölür | Hiçbir şey kaybolmaz: soru event'te; cevap gelince biri devam eder (I6) |
 
 ## Projenin üç altın kuralı
 
@@ -110,5 +112,7 @@ Kodu okurken "bu satır hangi değişmezi koruyor?" diye sor.
 | İmkânsız geçmiş yazılmaz | Ör. cevapsız `StepCompleted` | `fold.apply` |
 | I2 | Yan etki körlemesine tekrarlanmaz | `tool_executions.claim` |
 | I3 | Eski worker yazamaz | `leases.check` |
+| I6 | Onay bekleyen run restart'tan sağ çıkar | `ApprovalRequested` / `ApprovalDecided` event'leri |
+| İzinsiz tool çalışmaz | Karar tek yerde | `policy.evaluate` |
 | I7 | Mesaj kaybolmaz | outbox + sweeper |
 | I8 | Aynı mesaj, tek etki | lease + event log |

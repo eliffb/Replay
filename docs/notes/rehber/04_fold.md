@@ -43,6 +43,7 @@ class RunState(BaseModel):
     resolved_calls: tuple[str, ...] = ()   # ToolResulted yazılmış çağrı id'leri
     attempts: int = 0                      # şimdiki eylemin başarısız denemeleri
     retry_at: datetime | None = None       # ne zaman tekrar denenecek
+    approval: ApprovalState | None = None  # açık soru ya da son cevabı
 
     @property
     def pending_calls(self) -> list[ToolCall]:
@@ -63,6 +64,7 @@ veriyor.
 | (ilk event) | `RunCreated` olmalı | `messages = (user: prompt,)` |
 | her event | `run_id` aynı olmalı | |
 | `RunStarted` | status `pending` | status → `running` |
+| `ApprovalDecided` | status `waiting_approval`; aynı çağrı; `mark_done` yalnız `unknown_outcome` | status → `running`, `approval.decision` |
 | diğer hepsi | status `running` | |
 | `RunFailed` | | status → `failed`, `error_class` |
 | `RunSucceeded` | adım açık değil | status → `succeeded`, `output` |
@@ -73,11 +75,13 @@ veriyor.
 | `ToolResulted` | çağrı istenmiş ve sonuçlanmamış | `resolved_calls += id`, `messages += tool` |
 | `StepCompleted` | cevap var; bekleyen çağrı yok | adımı kapat |
 | `RetryScheduled` | yarım LLM isteği ya da istenmiş tool; `attempt == attempts+1` | `attempts`, `retry_at` |
-| `ApprovalRequested` | çağrı açık | status → `waiting_approval` |
+| `ToolDenied` | çağrı istenmiş ve sonuçlanmamış | `resolved_calls += id`, `messages +=` "Not allowed: ..." (hata) |
+| `ApprovalRequested` | çağrı açık | status → `waiting_approval`, `approval` |
 | `RunDead` | status `running` | status → `dead` |
 | `RunRequeued` | status `dead` | status → `running`, sayaçlar sıfır |
 
-`LlmResponded`, `ToolResulted` ve `StepStarted` `attempts`/`retry_at`'i sıfırlar.
+`LlmResponded`, `ToolResulted`, `ToolDenied` ve `StepStarted` `attempts`/`retry_at`'i
+sıfırlar. Son üçü `approval`'ı da temizler.
 
 Kural ihlali → `InvalidEventError("StepCompleted: tool calls are unresolved")`.
 
@@ -120,7 +124,7 @@ uygula".
 ## 5. `STATE_VERSION`
 
 ```python
-STATE_VERSION = 2   # RunState'in şekli değişince artır (Hafta 5'te 1 → 2)
+STATE_VERSION = 3   # RunState'in şekli değişince artır (Hafta 6'da 2 → 3)
 ```
 
 Snapshot'lar `RunState`'in JSON hâli. `RunState`'e alan eklersen eski

@@ -34,6 +34,17 @@ edeceği bir tanımdır.
 
 `run_id: UUID` yol parametresi: UUID olmayan değer 422 alır.
 
+### Onay endpoint'leri (Hafta 6)
+
+| İstek | Cevap |
+|---|---|
+| `GET /runs/{id}/approvals` | Açık soru (yoksa boş liste), 404 |
+| `POST /runs/{id}/approvals` `{tool_call_id, decision, decided_by, comment}` | 200, 404, 409 (bekleyen o soru değil / süresi geçmiş), 422 |
+
+409 Conflict: istek biçimce doğru ama run'ın şu anki durumuna uymuyor.
+**Kimlik doğrulama yok**: API'ye ulaşan herkes onaylayabilir; yalnız yerelde
+kullan.
+
 ### Bilinen sadelikler (bilinçli)
 
 - Her istek yeni bir bağlantı açıyor (bağlantı havuzu yok, Hafta 10 civarı).
@@ -50,11 +61,15 @@ edeceği bir tanımdır.
 ```
 replay db migrate
 replay runs create "prompt" [--model single_tool] [--max-steps 10]
+       [--tool AD]... [--no-approval] [--on-reject skip|fail]
 replay runs list [--limit 20]
 replay runs show <id>          durum, event'lerden fold edilerek
 replay events <id>             geçmiş, satır satır
 replay worker [--once]
 replay publisher [--once]
+replay dlq list | requeue <id>
+replay approvals list
+replay approvals approve|reject|done <id> [--by kim] [--comment ...]
 ```
 
 `pyproject.toml`'daki `[project.scripts] replay = "replay.cli.main:app"`
@@ -78,7 +93,7 @@ Dikkat edilecekler:
 
 1. `replay runs cancel <id>` komutunu tasarla (yazma, sadece tasarla): hangi
    event? `fold.apply` neye izin vermeli? Çalışan worker bunu nasıl fark eder?
-   (İpucu: Hafta 6'nın konusu.)
+   (İpucu: `ApprovalDecided` gibi, dışarıdan yazılan bir event.)
 2. `curl` ile `POST /runs` isteği at, sonra `replay events` ile aynı run'ı
    CLI'dan gör.
 

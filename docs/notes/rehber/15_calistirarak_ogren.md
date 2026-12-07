@@ -55,9 +55,9 @@ Invoke-Sql "\d leases"
 Invoke-Sql "SELECT * FROM schema_migrations"
 ```
 
-**Gözle:** 8 tablo + `schema_migrations`. `events` için primary key
+**Gözle:** 9 tablo + `schema_migrations`. `events` için primary key
 `(run_id, seq)`, `events_no_update_delete` trigger'ı. `schema_migrations`'ta
-5 dosya adı.
+6 dosya adı.
 
 **Anlaman gereken:** Migration aracı hangi dosyayı uyguladığını bu tabloda
 tutuyor (Bölüm 02). Trigger event log'u veritabanı seviyesinde koruyor.
@@ -443,11 +443,25 @@ bölümünde. Sırayla yap ve her birinde önce sonucu tahmin et:
 
 | Deney | Bak | Anlaman gereken |
 |---|---|---|
-| `payment`, `after:side-effect` çökmesi | `payments.log`, `runs show` | reconcile "oldu" dedi, ikinci kez çekilmedi |
-| `email`, aynı çökme | `emails.log`, durum | sorulamıyor → `waiting_approval` |
+| `payment` (`--tool fake_payment --no-approval`), `after:side-effect` çökmesi | `payments.log`, `runs show` | reconcile "oldu" dedi, ikinci kez çekilmedi |
+| `email` (`--tool fake_email`), aynı çökme | `emails.log`, durum | sorulamıyor → `waiting_approval` |
 | `email`, `after:ToolRequested` çökmesi | durum | claim yok → güvenle gönderildi |
 | Mock LLM kapalıyken run | `events`: `RetryScheduled` aralıkları | backoff + jitter; 5'te `RunDead` |
 | `dlq requeue` | `events`: `RunRequeued` | kaldığı yerden devam |
+
+---
+
+## Lab 14: İzin ve onay (Hafta 6)
+
+Komutlar [week6_mimari.md](../week6_mimari.md) "Kendin dene" bölümünde.
+
+| Deney | Bak | Anlaman gereken |
+|---|---|---|
+| `--tool fake_payment`, sonra `approvals approve` | `events` | soru ve cevap kalıcı; arada worker yok |
+| Onaydan önce publisher ve worker'ları kapatıp aç | `approvals list` | soru yerinde (I6) |
+| `approvals reject` | `ToolDenied`, `payments.log` | tool hiç başlamadı |
+| `--tool` vermeden | `ToolDenied`, `decided_by` | varsayılan kapalı |
+| `psql`: `SELECT * FROM approvals` | `decision`, `decided_by` | kimin neye izin verdiği izlenebilir |
 
 ---
 

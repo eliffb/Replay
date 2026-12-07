@@ -40,6 +40,11 @@ tool_timeout: float = 30.0
 max_attempts: int = 5            # LLM/tool çağrısı başına deneme
 retry_base_seconds: float = 1.0
 retry_max_seconds: float = 60.0
+# Hafta 6 (Bölüm 17)
+allowed_tools: list[str] | None = None     # None: yalnız zararsız tool'lar
+approval_risks: list = [DESTRUCTIVE]
+approval_timeout_seconds: float = 86_400
+on_reject: "skip" | "fail" = "skip"
 ```
 
 `runs.agent_def` içinde JSON olarak saklanır; worker oradan okur ve doğrular.
@@ -79,7 +84,7 @@ while state.status is RUNNING and not should_stop():
 | Cevap `max_tokens` | `RunFailed("ResponseTruncated")` |
 | Bekleyen tool çağrısı yok | `StepCompleted` |
 | Henüz tool istenmemiş ve bütçe dolmuş | `RunFailed("TokenBudgetExceeded")` |
-| Bekleyen ilk çağrı | İstenmemişse `ToolRequested`. Sonra `call_tool`: claim → (belirsizse politika) → çalıştır → `ToolResulted` / `RetryScheduled` / `ApprovalRequested` |
+| Bekleyen ilk çağrı | İstenmemişse `ToolRequested`. Sonra `handle_call`: izin/onay ([Bölüm 17](17_izin_onay.md)) → `ToolDenied` / `ApprovalRequested` / `call_tool`: claim → (belirsizse politika) → çalıştır → `ToolResulted` / `RetryScheduled` / `ApprovalRequested` |
 
 Her turda **en fazla bir dış eylem** (LLM veya tool) ve onu çevreleyen
 event'ler. Ardından döngü başa döner ve durumu yeniden okur.

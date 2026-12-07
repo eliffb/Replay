@@ -149,6 +149,9 @@ alınıyor. (Fencing ise tersine fail closed: emin değilse yazdırmaz.)
 
 Açmak için: `REPLAY_LLM_RATE=2`, `REPLAY_LLM_BURST=5`.
 
+> Hafta 6: `ApprovalRequested` artık cevaplanabiliyor ve riskli tool'lar için
+> önceden de soruluyor: [Bölüm 17](17_izin_onay.md).
+
 ## 8. Testler
 
 | Test | Ne kanıtlıyor? |

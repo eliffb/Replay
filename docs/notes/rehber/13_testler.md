@@ -1,6 +1,6 @@
 # Rehber 13: Testler
 
-146 test (biri yalnız `-m chaos` ile çalışan kill testi). Testleri bilmek, sistemin **neyi garanti ettiğini** bilmek demek.
+180 test (biri yalnız `-m chaos` ile çalışan kill testi). Testleri bilmek, sistemin **neyi garanti ettiğini** bilmek demek.
 Bir garantiyi anlatırken "hangi test kanıtlıyor?" diyebilmelisin.
 
 ## 1. Test piramidi
@@ -115,6 +115,8 @@ I8 testinin tek başına lease'i test etmediğini gösteriyor.
 | I2: yan etki körlemesine tekrarlanmaz | `test_i2_hundred_kills...`, `test_t7_*`, `test_non_idempotent_tool_is_not_blindly_repeated` |
 | Retry, DLQ, requeue | `test_t6_dead_after_the_budget_then_requeued`, `test_a_retry_waits_for_its_time` |
 | Bozuk run kuyruğu tıkamaz | `test_unreadable_history_does_not_block_other_runs` |
+| I6: bekleyen run restart'tan sağ çıkar | `test_i6_killed_while_asking_then_approved`, `test_i6_waiting_run_survives_restarts_and_resumes` |
+| İzin ve onay | `test_policy_table`, `test_unlisted_tool_is_denied...`, `test_silence_means_no`, `test_only_one_answer_counts` |
 | I3 | `test_i3_zombie...`, `test_write_with_old_token_is_rejected` |
 | I7 | `test_i7_redis_down_loses_nothing`, `test_publisher_killed_after_sending...` |
 | I8 | `test_i8_same_message_three_times_runs_once` |

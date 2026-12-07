@@ -1,6 +1,10 @@
 # Rehber 02: Veritabanı ve event log
 
-## 1. Tablolar (4 migration)
+## 1. Tablolar (6 migration)
+
+Aşağıdaki şema ilk dört migration'ı anlatıyor. `0005` `tool_executions` ve
+`dead_letters` ([Bölüm 16](16_idempotency_retry_dlq.md)), `0006` `approvals`
+([Bölüm 17](17_izin_onay.md)) ekliyor.
 
 ```
 runs ─────────┬──< events      (run_id, seq)     yalnız ekleme, gerçeğin kaynağı

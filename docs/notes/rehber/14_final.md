@@ -53,6 +53,9 @@ Her birine 2–3 cümlelik cevap verebilmelisin:
 17. Retry neden `sleep` ile değil event + gecikmeli outbox ile?
 18. Jitter olmasaydı ne olurdu?
 19. Exactly-once yan etki veriyor muyuz? Tam olarak ne söz veriyoruz?
+20. İzin kontrolü neden modelin dışında ve tek yerde?
+21. Onay beklemek neden bellekte değil event ile?
+22. Cevap gelmezse neden "hayır"?
 
 ## D. Sistemi kır (deneyler)
 
@@ -68,7 +71,12 @@ Her birine 2–3 cümlelik cevap verebilmelisin:
 
 - Claim aldıktan sonra donan zombi worker tool'u yine çalıştırabilir.
 - `reconcile`, dış işlem hâlâ sürerken "yok" derse tool iki kez çalışabilir.
-- `waiting_approval` run'ı sürdürmenin yolu henüz yok (Hafta 6).
+- API'de kimlik doğrulama yok; ulaşan herkes onaylayabilir.
+- `LlmRequested`/`LlmResponded` içindeki argümanlar gizlenmiyor.
+- `read` tool'ları izin listesiz çalışıyor; gerçek bir HTTP tool'unda veri
+  sızdırma yolu olur.
+- `sandbox_write_file` ödeme defterinin üzerine yazabilir.
+- Onay süresinin dolması publisher'a bağlı.
 - 429 beklemeleri de deneme bütçesinden yer.
 - Mesajın teslim sayısı kullanılmıyor; ölü consumer adları Redis grubundan
   silinmiyor.

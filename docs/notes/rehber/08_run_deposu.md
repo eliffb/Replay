@@ -3,6 +3,8 @@
 > Hafta 5 notu: `record_event` yeni event'lerin tablolarını da yazıyor
 > (`tool_executions`, `dead_letters`, gecikmeli outbox), `start_run` stall
 > sayıyor, `requeue` ve `bury_broken_run` eklendi: [Bölüm 16](16_idempotency_retry_dlq.md).
+> Hafta 6: `record_event` `approvals` tablosunu da yazıyor; `decide_approval` ve
+> `expire_approvals` eklendi: [Bölüm 17](17_izin_onay.md).
 
 `store/runs.py`. Event'lerin ve türetilmiş tabloların birlikte yazıldığı yer.
 
@@ -58,6 +60,8 @@ with conn.transaction():
     ToolResulted  → tool_executions: SUCCEEDED / FAILED
     RetryScheduled → steps.attempts+1, outbox(available_at)
     RunRequeued   → dead_letters kapat, outbox
+    ApprovalRequested → approvals satırı
+    ApprovalDecided   → approvals kapat, outbox (+ belirsiz onayında claim PENDING)
     seq % snapshot_every == 0 → INSERT INTO snapshots (state)
 return seq
 ```

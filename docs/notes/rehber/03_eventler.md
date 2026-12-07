@@ -10,7 +10,7 @@ class RunStatus(StrEnum):
 ```
 pending ──▶ running ──▶ succeeded
                │  ▲
-               │  └──── waiting_approval   (belirsiz tool; onay Hafta 6)
+               │  └──── waiting_approval   (onay ya da belirsiz tool)
                ├──▶ failed
                └──▶ dead                   (DLQ; requeue ile running'e döner)
 ```
@@ -43,7 +43,7 @@ class StepStarted(EventBase):
     step_no: int = Field(ge=1)
 ```
 
-### 14 event, bir run'ın dili
+### 16 event, bir run'ın dili
 
 | Event | Ne zaman? | Önemli alanlar |
 |---|---|---|
@@ -52,13 +52,15 @@ class StepStarted(EventBase):
 | `StepStarted` | Yeni adım | `step_no` |
 | `LlmRequested` | LLM'e gidilecek | `request` (tam istek!) |
 | `LlmResponded` | Cevap geldi | `response` |
-| `ToolRequested` | Tool çalıştırılacak | `tool_name`, `tool_call_id`, `arguments` |
+| `ToolRequested` | Model tool istedi | `tool_name`, `tool_call_id`, `arguments` (sırlar gizli), `tool_version` |
 | `ToolResulted` | Tool bitti | `result`, `is_error` |
 | `StepCompleted` | Adımın tüm tool'ları bitti | |
 | `RunSucceeded` | Model son cevabı verdi | `output` |
 | `RunFailed` | Run başarısız | `error_class`, `error_message` |
 | `RetryScheduled` | Geçici hata, sonra denenecek | `target`, `attempt`, `retry_at` |
-| `ApprovalRequested` | Tool sonucu belirsiz, insan karar vermeli | `tool_call_id`, `reason` |
+| `ApprovalRequested` | İnsan karar vermeli | `kind`, `tool_call_id`, `arguments`, `risk`, `reason`, `expires_at` |
+| `ApprovalDecided` | İnsan (ya da süre) cevapladı | `decision`, `decided_by`, `comment` |
+| `ToolDenied` | Çağrı çalışmayacak | `reason`, `decided_by` |
 | `RunDead` | Vazgeçildi, DLQ'da | `error_class` |
 | `RunRequeued` | DLQ'dan geri alındı | |
 
@@ -91,7 +93,7 @@ def parse_event(payload) -> AnyEvent:
 
 Veritabanından `{"event_type": "StepStarted", "run_id": ..., "step_no": 2}`
 gelir. Pydantic `event_type` alanına bakar ve **doğrudan** `StepStarted`
-sınıfını seçer. 14 sınıfı tek tek denemez; hata mesajı da net olur.
+sınıfını seçer. 16 sınıfı tek tek denemez; hata mesajı da net olur.
 
 Yazarken: `event.model_dump(mode="json")` → jsonb. Okurken:
 `parse_event(payload)` → doğru sınıf. Gidiş-dönüş kayıpsız.
