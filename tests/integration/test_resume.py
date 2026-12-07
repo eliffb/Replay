@@ -20,21 +20,20 @@ from replay.events import (
 from replay.llm.mock import MockClient
 from replay.state_machine import RunStatus
 from replay.tools.builtin import default_registry
-from replay.tools.registry import SideEffect, Tool, ToolArguments, ToolRegistry
-from replay.worker.agent_loop import AgentConfig, drive
+from replay.tools.registry import (
+    SideEffect,
+    Tool,
+    ToolArguments,
+    ToolContext,
+    ToolRegistry,
+    idempotency_key,
+)
+from replay.worker.agent_loop import AgentConfig, MemorySink, drive
 
 START: list[EventBase] = [
     RunCreated(run_id="r", input={"prompt": "go"}),
     RunStarted(run_id="r"),
 ]
-
-
-class Sink:
-    def __init__(self) -> None:
-        self.events: list[EventBase] = []
-
-    async def append(self, event: EventBase, state: RunState) -> None:
-        self.events.append(event)
 
 
 @pytest.fixture
@@ -50,7 +49,7 @@ async def _continue(
     llm: MockClient,
     tools: ToolRegistry,
 ) -> tuple[RunState, list[EventBase]]:
-    sink = Sink()
+    sink = MemorySink()
     state = await drive(fold(history), config, llm, tools, sink)
     return state, [*history, *sink.events]
 
@@ -83,7 +82,7 @@ async def test_should_stop_leaves_the_run_resumable(
 ) -> None:
     tools = default_registry(tmp_path, {})
     config = AgentConfig(model="single_tool")
-    sink = Sink()
+    sink = MemorySink()
 
     state = await drive(
         fold(START), config, llm, tools, sink, lambda: len(sink.events) >= 2
@@ -94,12 +93,8 @@ async def test_should_stop_leaves_the_run_resumable(
     assert finished.status is RunStatus.SUCCEEDED
 
 
-async def test_non_idempotent_tool_is_not_blindly_repeated(
-    llm: MockClient,
-) -> None:
-    calls: list[ToolArguments] = []
-
-    async def handler(arguments: ToolArguments) -> str:
+def _email_tool(calls: list[ToolArguments]) -> ToolRegistry:
+    async def handler(arguments: ToolArguments, context: ToolContext) -> str:
         calls.append(arguments)
         return "sent"
 
@@ -115,14 +110,33 @@ async def test_non_idempotent_tool_is_not_blindly_repeated(
             reconcile=None,
         )
     )
+    return tools
+
+
+@pytest.mark.parametrize("claimed", [False, True], ids=["not-started", "claimed"])
+async def test_non_idempotent_tool_is_not_blindly_repeated(
+    claimed: bool, llm: MockClient
+) -> None:
+    calls: list[ToolArguments] = []
+    tools = _email_tool(calls)
     config = AgentConfig(model="single_tool")
     _, full = await _continue(START, config, llm, tools)
     requested = next(i for i, e in enumerate(full) if isinstance(e, ToolRequested))
     calls.clear()
 
     # The process died after "I am about to call it" and before the result.
-    state, _ = await _continue(full[: requested + 1], config, llm, tools)
+    history = full[: requested + 1]
+    sink = MemorySink()
+    if claimed:  # ...and after claiming it: the call may have happened.
+        event = full[requested]
+        assert isinstance(event, ToolRequested)
+        key = idempotency_key("r", event.step_no, event.tool_call_id)
+        sink.claims[key] = "RUNNING"
+    state = await drive(fold(history), config, llm, tools, sink)
 
-    assert calls == []
-    assert state.status is RunStatus.FAILED
-    assert state.error_class == "ToolOutcomeUnknown"
+    if claimed:
+        assert calls == []
+        assert state.status is RunStatus.WAITING_APPROVAL
+    else:  # never claimed, so certainly never run
+        assert len(calls) == 1
+        assert state.status is RunStatus.SUCCEEDED

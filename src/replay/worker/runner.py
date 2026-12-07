@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import enum
 import logging
+import random
 from collections.abc import Callable
 from datetime import timedelta
 from uuid import UUID
@@ -24,18 +25,23 @@ from replay.events import EventBase, RunFailed
 from replay.faults import crash_point
 from replay.llm.client import LLMClient
 from replay.queue import streams
+from replay.retry import RetryPolicy
 from replay.state_machine import RunStatus
+from replay.store import tool_executions
 from replay.store.events import RunNotFoundError
 from replay.store.leases import Lease, LeaseLostError, acquire, release, renew
 from replay.store.runs import (
+    MAX_STALLS,
     SNAPSHOT_EVERY,
     BrokenRunError,
+    bury_broken_run,
     find_runnable,
     get_run,
     load_state,
     record_event,
     start_run,
 )
+from replay.tools.claims import Claim, ToolIntent
 from replay.tools.registry import ToolRegistry
 from replay.worker.agent_loop import AgentConfig, drive
 
@@ -50,7 +56,8 @@ class Outcome(enum.Enum):
     DONE = "done"  # the run had already ended; nothing to do
     BUSY = "busy"  # another worker holds the lease
     LOST = "lost"  # our lease ran out while working; another worker took over
-    BROKEN = "broken"  # the stored history is unreadable
+    WAITING = "waiting"  # for a retry time or for a human
+    BROKEN = "broken"  # unreadable history: moved to the dead letter queue
     MISSING = "missing"  # no such run
 
 
@@ -82,6 +89,27 @@ class PostgresSink:
         )
         crash_point(f"after:{event.event_type}")
 
+    async def claim_tool(self, intent: ToolIntent, rerun: bool = False) -> Claim:
+        claim = await asyncio.to_thread(
+            tool_executions.claim,
+            self._conn,
+            intent,
+            self._clock.now(),
+            self._lease.token,
+            rerun,
+        )
+        crash_point("after:ToolClaim")
+        return claim
+
+    async def mark_tool_unknown(self, intent: ToolIntent) -> None:
+        await asyncio.to_thread(
+            tool_executions.mark_unknown,
+            self._conn,
+            intent,
+            self._clock.now(),
+            self._lease.token,
+        )
+
 
 class Worker:
     def __init__(
@@ -96,6 +124,8 @@ class Worker:
         lease_ttl: timedelta = timedelta(seconds=30),
         heartbeat_seconds: float | None = None,
         snapshot_every: int = SNAPSHOT_EVERY,
+        max_stalls: int = MAX_STALLS,
+        rng: random.Random | None = None,
     ) -> None:
         # Both connections must be in autocommit mode; transactions are
         # explicit. The heartbeat has its own connection so that it never
@@ -113,7 +143,8 @@ class Worker:
             else lease_ttl.total_seconds() / 3
         )
         self._snapshot_every = snapshot_every
-        self._broken: set[UUID] = set()
+        self._max_stalls = max_stalls
+        self._retry = RetryPolicy(clock, rng or random.Random())
 
     # One run ---------------------------------------------------------------
 
@@ -122,8 +153,6 @@ class Worker:
     ) -> Outcome:
         """Lease the run, drive it, release it. Safe to call for any run id,
         any number of times, from any number of workers."""
-        if run_id in self._broken:
-            return Outcome.BROKEN
         try:
             lease = await asyncio.to_thread(
                 acquire,
@@ -176,15 +205,21 @@ class Worker:
         run_id = lease.run_id
         try:
             state = await asyncio.to_thread(
-                start_run, self._conn, run_id, lease.token, self._clock.now()
+                start_run,
+                self._conn,
+                run_id,
+                lease.token,
+                self._clock.now(),
+                self._max_stalls,
             )
         except BrokenRunError as exc:
-            # Expected for damaged data: the reason is enough, no traceback.
-            logger.error("Skipping run %s: %s", run_id, exc.__cause__)
-            self._broken.add(run_id)
-            return Outcome.BROKEN
+            return await self._bury(lease, str(exc.__cause__))
+        if state.status is RunStatus.WAITING_APPROVAL:
+            return Outcome.WAITING
         if state.status is not RunStatus.RUNNING:
             return Outcome.DONE
+        if state.retry_at is not None and state.retry_at > self._clock.now():
+            return Outcome.WAITING  # its own message arrives when it is due
 
         logger.info("Working on run %s", run_id)
         try:
@@ -192,10 +227,7 @@ class Worker:
         except LeaseLostError:
             raise
         except InvalidEventError as exc:
-            # The history itself is unreadable: nothing safe to append.
-            logger.error("Skipping run %s: %s", run_id, exc)
-            self._broken.add(run_id)
-            return Outcome.BROKEN
+            return await self._bury(lease, str(exc))
         except psycopg.DataError:
             logger.exception("Run %s produced data Postgres rejects", run_id)
             await self._fail(lease, "UnstorableEvent", "An event cannot be stored")
@@ -206,9 +238,26 @@ class Worker:
             logger.exception("Run %s crashed the engine", run_id)
             await self._fail(lease, "InternalError", "Unexpected engine error")
             return Outcome.WORKED
+        if state.status is RunStatus.WAITING_APPROVAL:
+            return Outcome.WAITING
         if state.status is RunStatus.RUNNING:
-            return Outcome.STOPPED
+            if should_stop() or state.retry_at is None:
+                return Outcome.STOPPED
+            return Outcome.WAITING
         return Outcome.WORKED
+
+    async def _bury(self, lease: Lease, reason: str) -> Outcome:
+        # Expected for damaged data: the reason is enough, no traceback.
+        logger.error("Run %s is unreadable; moved to the DLQ: %s", lease.run_id, reason)
+        await asyncio.to_thread(
+            bury_broken_run,
+            self._conn,
+            lease.run_id,
+            reason,
+            lease.token,
+            self._clock.now(),
+        )
+        return Outcome.BROKEN
 
     async def _execute(
         self, lease: Lease, state: RunState, should_stop: StopCheck
@@ -224,7 +273,9 @@ class Worker:
             )
 
         sink = PostgresSink(self._conn, lease, self._clock, self._snapshot_every)
-        state = await drive(state, config, self._llm, self._tools, sink, should_stop)
+        state = await drive(
+            state, config, self._llm, self._tools, sink, should_stop, self._retry
+        )
         logger.info("Run %s is %s", lease.run_id, state.status.value)
         return state
 
@@ -245,7 +296,7 @@ class Worker:
     async def run_once(self, should_stop: StopCheck = lambda: False) -> UUID | None:
         """Work on one run found in Postgres. None if there is nothing to do."""
         candidates = await asyncio.to_thread(
-            find_runnable, self._conn, self._clock.now(), self._broken
+            find_runnable, self._conn, self._clock.now()
         )
         for run_id in candidates:
             if await self.work_on(run_id, should_stop) is not Outcome.BUSY:

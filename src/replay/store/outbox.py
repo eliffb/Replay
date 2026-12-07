@@ -17,11 +17,20 @@ from replay.faults import crash_point
 RUNS_TOPIC = "runs"
 
 
-def enqueue_run(conn: psycopg.Connection, run_id: UUID | str, now: datetime) -> None:
-    """Queue "run_id needs work". Call inside the caller's transaction."""
+def enqueue_run(
+    conn: psycopg.Connection,
+    run_id: UUID | str,
+    now: datetime,
+    available_at: datetime | None = None,
+) -> None:
+    """Queue "run_id needs work". Call inside the caller's transaction.
+
+    With `available_at` the message is not sent before that time (a retry).
+    """
     conn.execute(
-        "INSERT INTO outbox (topic, payload, created_at) VALUES (%s, %s, %s)",
-        (RUNS_TOPIC, Jsonb({"run_id": str(run_id)}), now),
+        "INSERT INTO outbox (topic, payload, created_at, available_at) "
+        "VALUES (%s, %s, %s, %s)",
+        (RUNS_TOPIC, Jsonb({"run_id": str(run_id)}), now, available_at),
     )
 
 
@@ -41,8 +50,9 @@ def publish_batch(
     with conn.transaction():
         rows = conn.execute(
             "SELECT id, payload FROM outbox WHERE published_at IS NULL "
+            "AND (available_at IS NULL OR available_at <= %s) "
             "ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED",
-            (limit,),
+            (now, limit),
         ).fetchall()
         if not rows:
             return 0
@@ -74,6 +84,7 @@ def sweep_orphans(
             SELECT r.id FROM runs r
             WHERE r.status IN ('pending', 'running')
               AND r.updated_at < %(cutoff)s
+              AND (r.retry_at IS NULL OR r.retry_at <= %(now)s)
               AND NOT EXISTS (
                   SELECT 1 FROM leases l
                   WHERE l.run_id = r.id AND l.expires_at > %(now)s)
@@ -81,7 +92,9 @@ def sweep_orphans(
                   SELECT 1 FROM outbox o
                   WHERE o.topic = %(topic)s
                     AND o.payload ->> 'run_id' = r.id::text
-                    AND (o.published_at IS NULL OR o.created_at >= %(cutoff)s))
+                    AND (o.published_at IS NULL
+                         OR o.published_at >= %(cutoff)s
+                         OR o.created_at >= %(cutoff)s))
             ORDER BY r.updated_at
             LIMIT %(limit)s
             """,

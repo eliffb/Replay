@@ -4,7 +4,6 @@ Both are written in one transaction, so they cannot disagree. A worker's
 writes also carry its fencing token and fail once its lease is gone.
 """
 
-from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
@@ -24,19 +23,30 @@ from replay.core.fold import (
 from replay.events import (
     AnyEvent,
     EventBase,
+    RetryScheduled,
     RunCreated,
+    RunDead,
     RunFailed,
+    RunRequeued,
     RunStarted,
     StepCompleted,
     StepStarted,
+    ToolResulted,
     parse_event,
 )
 from replay.state_machine import RunStatus
-from replay.store import leases
+from replay.store import dead_letters, leases, tool_executions
 from replay.store.events import RunNotFoundError, append_event
 from replay.store.outbox import enqueue_run
+from replay.tools.registry import idempotency_key
 
 SNAPSHOT_EVERY = 10
+# Claims in a row without a single new event before a run is given up.
+MAX_STALLS = 5
+
+
+class NotDeadError(Exception):
+    """Only dead runs can be requeued."""
 
 
 class BrokenRunError(Exception):
@@ -159,8 +169,8 @@ def record_event(
             leases.check(conn, run_id, fencing_token, now)
         seq = append_event(conn, run_id, event, now)
         conn.execute(
-            "UPDATE runs SET status = %s WHERE id = %s",
-            (state.status.value, run_id),
+            "UPDATE runs SET status = %s, retry_at = %s WHERE id = %s",
+            (state.status.value, state.retry_at, run_id),
         )
         if isinstance(event, StepStarted):
             conn.execute(
@@ -174,12 +184,47 @@ def record_event(
                 "WHERE run_id = %s AND step_no = %s",
                 (run_id, event.step_no),
             )
-        elif isinstance(event, RunFailed):
+        elif isinstance(event, RunFailed | RunDead):
             conn.execute(
                 "UPDATE steps SET status = 'failed' "
                 "WHERE run_id = %s AND status = 'running'",
                 (run_id,),
             )
+            if isinstance(event, RunDead):
+                dead_letters.add(
+                    conn, run_id, event.error_class, event.error_message, now
+                )
+                # Given up on a call that was refused: it did not happen, and
+                # a requeue must not treat it as unknown.
+                if event.error_class == "RetryableToolError":
+                    _fail_pending_call(conn, state, event.error_class, now)
+        elif isinstance(event, ToolResulted):
+            tool_executions.finish(
+                conn,
+                idempotency_key(event.run_id, event.step_no, event.tool_call_id),
+                str(event.result.get("content", "")),
+                event.is_error,
+                now,
+            )
+        elif isinstance(event, RetryScheduled):
+            conn.execute(
+                "UPDATE steps SET attempts = attempts + 1 "
+                "WHERE run_id = %s AND step_no = %s",
+                (run_id, event.step_no),
+            )
+            if event.target == "tool":
+                _fail_pending_call(conn, state, event.error_class, now)
+            # The wake-up call, written with the decision to wait.
+            enqueue_run(conn, run_id, now, available_at=event.retry_at)
+        elif isinstance(event, RunRequeued):
+            conn.execute(
+                "UPDATE steps SET status = 'running' "
+                "WHERE run_id = %s AND step_no = %s AND status = 'failed'",
+                (run_id, state.step_no),
+            )
+            _reset_stalls(conn, run_id)
+            dead_letters.close(conn, run_id, now)
+            enqueue_run(conn, run_id, now)
         if seq % snapshot_every == 0:
             conn.execute(
                 "INSERT INTO snapshots (run_id, upto_seq, state_version, state) "
@@ -189,10 +234,21 @@ def record_event(
     return seq
 
 
+def _fail_pending_call(
+    conn: psycopg.Connection, state: RunState, error_class: str, now: datetime
+) -> None:
+    call = state.pending_calls[0]
+    tool_executions.fail_attempt(
+        conn,
+        idempotency_key(state.run_id, state.step_no, call.id),
+        error_class,
+        now,
+    )
+
+
 def find_runnable(
     conn: psycopg.Connection,
     now: datetime,
-    skip: Collection[UUID] = (),
     limit: int = 10,
 ) -> list[UUID]:
     """Unfinished runs nobody holds a live lease on: interrupted ones first.
@@ -203,27 +259,115 @@ def find_runnable(
         """
         SELECT r.id FROM runs r
         WHERE r.status IN ('running', 'pending')
-          AND NOT (r.id = ANY(%s::uuid[]))
+          AND (r.retry_at IS NULL OR r.retry_at <= %s)
           AND NOT EXISTS (
               SELECT 1 FROM leases l WHERE l.run_id = r.id AND l.expires_at > %s)
         ORDER BY (r.status = 'running') DESC, r.created_at, r.id
         LIMIT %s
         """,
-        (list(skip), now, limit),
+        (now, now, limit),
     ).fetchall()
     return [row[0] for row in rows]
 
 
 def start_run(
-    conn: psycopg.Connection, run_id: UUID, fencing_token: int, now: datetime
+    conn: psycopg.Connection,
+    run_id: UUID,
+    fencing_token: int,
+    now: datetime,
+    max_stalls: int = MAX_STALLS,
 ) -> RunState:
-    """Current state of a leased run; a pending run gets `RunStarted` first."""
+    """Current state of a leased run, ready to be driven.
+
+    A pending run gets `RunStarted`. A run claimed `max_stalls` times in a row
+    without a new event (it keeps killing its worker) becomes dead. A run still
+    waiting for its retry time is returned untouched.
+    """
     try:
         state = load_state(conn, run_id)
+        if state.status not in (RunStatus.PENDING, RunStatus.RUNNING):
+            return state
+        if state.retry_at is not None and state.retry_at > now:
+            return state
+
+        with conn.transaction():
+            leases.check(conn, run_id, fencing_token, now)
+            row = conn.execute(
+                "UPDATE runs SET claimed_seq = last_seq, stalls = CASE "
+                "WHEN claimed_seq = last_seq THEN stalls + 1 ELSE 0 END "
+                "WHERE id = %s RETURNING stalls",
+                (run_id,),
+            ).fetchone()
+        stalls = row[0] if row else 0
+
+        events: list[EventBase] = []
         if state.status is RunStatus.PENDING:
-            event = RunStarted(run_id=str(run_id))
+            events.append(RunStarted(run_id=str(run_id)))
+        if stalls >= max_stalls:
+            events.append(
+                RunDead(
+                    run_id=str(run_id),
+                    error_class="NoProgress",
+                    error_message=f"Claimed {stalls} times without progress",
+                )
+            )
+        for event in events:
             state = apply(state, event)
             record_event(conn, run_id, event, state, now, fencing_token=fencing_token)
     except InvalidEventError as exc:
         raise BrokenRunError(run_id) from exc
     return state
+
+
+def bury_broken_run(
+    conn: psycopg.Connection,
+    run_id: UUID,
+    reason: str,
+    fencing_token: int,
+    now: datetime,
+) -> None:
+    """Move a run whose history cannot be read to the dead letter queue.
+
+    No event can be appended to such a history, so only `runs` changes.
+    """
+    with conn.transaction():
+        leases.check(conn, run_id, fencing_token, now)
+        conn.execute(
+            "UPDATE runs SET status = %s, retry_at = NULL, updated_at = %s "
+            "WHERE id = %s",
+            (RunStatus.DEAD.value, now, run_id),
+        )
+        dead_letters.add(conn, run_id, "BrokenHistory", reason, now)
+
+
+def requeue(conn: psycopg.Connection, run_id: UUID, now: datetime) -> None:
+    """Give a dead run another chance (`replay dlq requeue`)."""
+    with conn.transaction():
+        # The lock makes two requeues of one run happen one after the other.
+        row = conn.execute(
+            "SELECT status FROM runs WHERE id = %s FOR UPDATE", (run_id,)
+        ).fetchone()
+        if row is None:
+            raise RunNotFoundError(str(run_id))
+        if row[0] != RunStatus.DEAD.value:
+            raise NotDeadError(f"Run {run_id} is {row[0]}, not dead")
+        event = RunRequeued(run_id=str(run_id))
+        try:
+            state = apply(load_state(conn, run_id), event)
+        except InvalidEventError:
+            # Broken history, perhaps repaired by now: let a worker look again.
+            conn.execute(
+                "UPDATE runs SET status = %s, updated_at = %s WHERE id = %s",
+                (RunStatus.PENDING.value, now, run_id),
+            )
+            _reset_stalls(conn, run_id)
+            dead_letters.close(conn, run_id, now)
+            enqueue_run(conn, run_id, now)
+            return
+        record_event(conn, run_id, event, state, now)
+
+
+def _reset_stalls(conn: psycopg.Connection, run_id: UUID | str) -> None:
+    conn.execute(
+        "UPDATE runs SET claimed_seq = 0, stalls = 0 WHERE id = %s", (run_id,)
+    )

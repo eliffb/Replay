@@ -34,5 +34,8 @@ jobs:
       - name: Run tests
         run: uv run pytest
 
+      - name: Kill test (I2)
+        run: uv run pytest -m chaos -s
+
       - name: Build Docker image
         run: docker build -t replay:ci .

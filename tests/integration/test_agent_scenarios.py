@@ -16,7 +16,13 @@ from replay.llm.mock import MockClient
 from replay.llm.types import LLMRequest, LLMResponse
 from replay.state_machine import RunStatus
 from replay.tools.builtin import default_registry
-from replay.tools.registry import SideEffect, Tool, ToolArguments, ToolRegistry
+from replay.tools.registry import (
+    SideEffect,
+    Tool,
+    ToolArguments,
+    ToolContext,
+    ToolRegistry,
+)
 from replay.worker.agent_loop import AgentConfig, AgentResult, run_agent
 
 
@@ -143,7 +149,7 @@ _DONE: dict[str, object] = {
 
 
 def _custom_tool(name: str, behaviour: str) -> Tool:
-    async def handler(arguments: ToolArguments) -> str:
+    async def handler(arguments: ToolArguments, context: ToolContext) -> str:
         if behaviour == "crash":
             raise RuntimeError("secret internal detail")
         await asyncio.sleep(10)

@@ -1,3 +1,5 @@
+import hashlib
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -7,7 +9,18 @@ from jsonschema import Draft202012Validator
 from replay.llm.types import ToolSpec
 
 ToolArguments = dict[str, object]
-ToolHandler = Callable[[ToolArguments], Awaitable[str]]
+
+
+@dataclass(frozen=True)
+class ToolContext:
+    # The same for every attempt of one tool call. A tool that talks to an
+    # outside service passes it on, so the service can drop the duplicate.
+    idempotency_key: str
+
+
+ToolHandler = Callable[[ToolArguments, ToolContext], Awaitable[str]]
+# "Did this call already happen?" Its result if yes, None if it did not.
+Reconcile = Callable[[ToolArguments, ToolContext], Awaitable[str | None]]
 
 
 class SideEffect(StrEnum):
@@ -33,6 +46,15 @@ class ToolExecutionError(ToolError):
     pass
 
 
+class RetryableToolError(ToolError):
+    """A passing failure, raised only when the side effect did NOT happen."""
+
+
+def idempotency_key(run_id: str, step_no: int, tool_call_id: str) -> str:
+    raw = json.dumps([run_id, step_no, tool_call_id])
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
 @dataclass(frozen=True, kw_only=True)
 class Tool:
     name: str
@@ -42,8 +64,12 @@ class Tool:
     # No defaults: whoever adds a tool must think about these three.
     side_effect: SideEffect
     idempotent: bool
-    # Answers "did this call already happen?" (used from week 5).
-    reconcile: Callable[[ToolArguments], Awaitable[str | None]] | None
+    reconcile: Reconcile | None
+
+    @property
+    def schema_version(self) -> str:
+        raw = json.dumps(self.parameters, sort_keys=True)
+        return hashlib.sha256(raw.encode()).hexdigest()[:12]
 
 
 class ToolRegistry:
@@ -82,7 +108,9 @@ class ToolRegistry:
             raise InvalidToolArgumentsError(f"Invalid arguments for {name}: {details}")
         return tool
 
-    async def execute(self, name: str, arguments: ToolArguments) -> str:
+    async def execute(
+        self, name: str, arguments: ToolArguments, context: ToolContext
+    ) -> str:
         """Validate first; the handler never sees invalid arguments."""
         tool = self.validate(name, arguments)
-        return await tool.handler(arguments)
+        return await tool.handler(arguments, context)

@@ -111,6 +111,9 @@ PID'ini logdaki `Worker <makine>-<pid> started` satırından al ve
 
 ## Bilinen sınırlar
 
+(Hafta 4 sonundaki durum. Tool, retry ve DLQ sınırları Hafta 5'te ele alındı:
+[week5_mimari.md](week5_mimari.md).)
+
 - Zombi worker yazamaz ama lease'i bittikten sonraki ilk yazmasına kadar bir
   **tool çalıştırabilir**. Hafta 5: `tool_executions` + lease token.
 - Takeover'da hâlâ ADR-002 kuralı: idempotent olmayan yarım tool → run

@@ -14,8 +14,17 @@ from replay.logging import setup_logging
 from replay.migrate import MigrationError, apply_migrations
 from replay.queue.publisher import run_publisher
 from replay.settings import database_url
+from replay.store import dead_letters, tool_executions
 from replay.store.events import RunNotFoundError
-from replay.store.runs import create_run, get_run, list_runs, load_events, load_state
+from replay.store.runs import (
+    NotDeadError,
+    create_run,
+    get_run,
+    list_runs,
+    load_events,
+    load_state,
+    requeue,
+)
 from replay.worker.agent_loop import AgentConfig
 from replay.worker.main import run_worker
 
@@ -24,6 +33,8 @@ runs_app = typer.Typer(help="Create and inspect runs.", no_args_is_help=True)
 db_app = typer.Typer(help="Database maintenance.", no_args_is_help=True)
 app.add_typer(runs_app, name="runs")
 app.add_typer(db_app, name="db")
+dlq_app = typer.Typer(help="Runs the engine gave up on.", no_args_is_help=True)
+app.add_typer(dlq_app, name="dlq")
 
 
 def _connect() -> psycopg.Connection:
@@ -102,6 +113,7 @@ def show(run_id: UUID) -> None:
         with _connect() as conn:
             row = get_run(conn, run_id)
             state = load_state(conn, run_id)
+            tool_calls = tool_executions.statuses(conn, run_id)
     except RunNotFoundError:
         raise _not_found(run_id) from None
     except InvalidEventError as exc:
@@ -114,6 +126,10 @@ def show(run_id: UUID) -> None:
     typer.echo(f"tokens:  {state.total_tokens}")
     typer.echo(f"output:  {state.output}")
     typer.echo(f"error:   {state.error_class}")
+    if state.retry_at is not None:
+        typer.echo(f"retry:   attempt {state.attempts + 1} at {state.retry_at}")
+    for tool, status, attempt in tool_calls:
+        typer.echo(f"tool:    {tool:<20} {status:<10} attempts={attempt}")
 
 
 @app.command()
@@ -137,6 +153,35 @@ def events(run_id: UUID) -> None:
             f"{seq:>3}  {event.event_type:<14} "
             f"{json.dumps(details, ensure_ascii=False)}"
         )
+
+
+@dlq_app.command("list")
+def dlq_list(limit: int = typer.Option(50, min=1)) -> None:
+    """Dead runs and why they died."""
+    with _connect() as conn:
+        letters = dead_letters.open_letters(conn, limit)
+    for letter in letters:
+        died = letter.created_at.strftime("%Y-%m-%d %H:%M:%S")
+        typer.echo(
+            f"{letter.run_id}  {died}  {letter.error_class}: "
+            f"{letter.error_message[:100]}"
+        )
+    if not letters:
+        typer.echo("The dead letter queue is empty.")
+
+
+@dlq_app.command("requeue")
+def dlq_requeue(run_id: UUID) -> None:
+    """Give a dead run another chance."""
+    try:
+        with _connect() as conn:
+            requeue(conn, run_id, SystemClock().now())
+    except RunNotFoundError:
+        raise _not_found(run_id) from None
+    except NotDeadError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(f"Requeued {run_id}")
 
 
 if __name__ == "__main__":

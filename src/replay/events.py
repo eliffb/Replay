@@ -1,7 +1,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
 
 class EventBase(BaseModel):
@@ -79,6 +79,44 @@ class RunSucceeded(EventBase):
     output: str
 
 
+class RetryScheduled(EventBase):
+    """The current action failed in a way that may pass; try again later."""
+
+    event_type: Literal["RetryScheduled"] = "RetryScheduled"
+    run_id: str
+    step_no: int = Field(ge=1)
+    target: Literal["llm", "tool"]
+    attempt: int = Field(ge=1)  # how many attempts have failed so far
+    retry_at: AwareDatetime
+    error_class: str
+    error_message: str
+
+
+class ApprovalRequested(EventBase):
+    """Nobody can tell whether the tool call happened; a human must decide."""
+
+    event_type: Literal["ApprovalRequested"] = "ApprovalRequested"
+    run_id: str
+    step_no: int = Field(ge=1)
+    tool_call_id: str
+    tool_name: str
+    reason: str
+
+
+class RunDead(EventBase):
+    """The engine gave up; the run waits in the dead letter queue."""
+
+    event_type: Literal["RunDead"] = "RunDead"
+    run_id: str
+    error_class: str
+    error_message: str
+
+
+class RunRequeued(EventBase):
+    event_type: Literal["RunRequeued"] = "RunRequeued"
+    run_id: str
+
+
 AnyEvent = Annotated[
     RunCreated
     | RunStarted
@@ -89,7 +127,11 @@ AnyEvent = Annotated[
     | ToolResulted
     | StepCompleted
     | RunSucceeded
-    | RunFailed,
+    | RunFailed
+    | RetryScheduled
+    | ApprovalRequested
+    | RunDead
+    | RunRequeued,
     Field(discriminator="event_type"),
 ]
 

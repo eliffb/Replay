@@ -11,7 +11,7 @@ import pytest
 from replay.clock import FakeClock
 from replay.core.fold import fold
 from replay.state_machine import RunStatus
-from replay.store import leases
+from replay.store import dead_letters, leases
 from replay.store.runs import (
     create_run,
     find_runnable,
@@ -101,6 +101,9 @@ async def test_unreadable_history_does_not_block_other_runs(
     assert await worker.run_once() == good
 
     assert load_state(conn, good).status is RunStatus.SUCCEEDED
+    # The broken one is not retried forever: it waits in the dead letter queue.
+    assert get_run(conn, broken).status == "dead"
+    assert [d.run_id for d in dead_letters.open_letters(conn)] == [broken]
 
 
 async def test_finished_run_is_left_alone(

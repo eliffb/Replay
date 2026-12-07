@@ -43,9 +43,28 @@ uv run replay runs list
 ```
 
 `uv run replay worker --once` works through Postgres directly, without Redis.
+`uv run replay dlq list` shows runs the engine gave up on;
+`uv run replay dlq requeue <id>` gives one another chance.
 
 `.env.example` lists the settings; the API (`uvicorn replay.main:app`) needs a
 `.env` copied from it.
+
+## Kill test
+
+`uv run pytest -m chaos -s` kills real worker processes 100 times at random
+points while they call a payment tool (it can be asked whether it charged) and
+an e-mail tool (it cannot). Result of one run (seed 1, 100 kills, 53 runs):
+
+| Tool | Run ended | Side effects | Runs |
+|---|---|---:|---:|
+| payment | succeeded | 1 | 22 |
+| e-mail | succeeded | 1 | 14 |
+| e-mail | waiting for a human | 1 | 11 |
+| e-mail | waiting for a human | 0 | 6 |
+
+No side effect happened twice. This is not exactly-once: when nobody can tell
+whether a call happened, the run stops and asks
+([ADR-006](docs/adr/006-tool-lifecycle-and-unknown.md)).
 
 ## License
 

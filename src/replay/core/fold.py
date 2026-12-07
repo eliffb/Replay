@@ -5,15 +5,20 @@ state is never modified. The same events always give the same state.
 """
 
 from collections.abc import Iterable
+from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
 from replay.events import (
+    ApprovalRequested,
     EventBase,
     LlmRequested,
     LlmResponded,
+    RetryScheduled,
     RunCreated,
+    RunDead,
     RunFailed,
+    RunRequeued,
     RunStarted,
     RunSucceeded,
     StepCompleted,
@@ -25,7 +30,7 @@ from replay.llm.types import LLMRequest, LLMResponse, Message, ToolCall
 from replay.state_machine import RunStatus, transition
 
 # Bump when RunState changes shape: older snapshots are then ignored.
-STATE_VERSION = 1
+STATE_VERSION = 2
 
 
 class InvalidEventError(Exception):
@@ -49,6 +54,10 @@ class RunState(BaseModel):
     response: LLMResponse | None = None
     requested_calls: tuple[str, ...] = ()
     resolved_calls: tuple[str, ...] = ()
+
+    # Failed attempts of the current action, and when to try it again.
+    attempts: int = 0
+    retry_at: datetime | None = None
 
     @property
     def pending_calls(self) -> list[ToolCall]:
@@ -90,7 +99,27 @@ def apply(state: RunState | None, event: EventBase) -> RunState:
             update={"status": transition(state.status, RunStatus.RUNNING)}
         )
 
+    if isinstance(event, RunRequeued):
+        _require(state.status is RunStatus.DEAD, event, "run is not dead")
+        return state.model_copy(
+            update={
+                "status": transition(state.status, RunStatus.RUNNING),
+                "error_class": None,
+                "attempts": 0,
+                "retry_at": None,
+            }
+        )
+
     _require(state.status is RunStatus.RUNNING, event, "run is not running")
+
+    if isinstance(event, RunDead):
+        return state.model_copy(
+            update={
+                "status": transition(state.status, RunStatus.DEAD),
+                "error_class": event.error_class,
+                "retry_at": None,
+            }
+        )
 
     if isinstance(event, RunFailed):
         return state.model_copy(
@@ -120,11 +149,20 @@ def apply(state: RunState | None, event: EventBase) -> RunState:
                 "response": None,
                 "requested_calls": (),
                 "resolved_calls": (),
+                "attempts": 0,
+                "retry_at": None,
             }
         )
 
     if isinstance(
-        event, LlmRequested | LlmResponded | ToolRequested | StepCompleted
+        event,
+        LlmRequested
+        | LlmResponded
+        | ToolRequested
+        | ToolResulted
+        | StepCompleted
+        | RetryScheduled
+        | ApprovalRequested,
     ):
         _require(state.step_open, event, "no step is open")
         _require(event.step_no == state.step_no, event, "wrong step number")
@@ -150,6 +188,8 @@ def apply(state: RunState | None, event: EventBase) -> RunState:
                 "response": response,
                 "messages": (*state.messages, answer),
                 "total_tokens": state.total_tokens + response.usage.total_tokens,
+                "attempts": 0,
+                "retry_at": None,
             }
         )
 
@@ -166,8 +206,6 @@ def apply(state: RunState | None, event: EventBase) -> RunState:
         )
 
     if isinstance(event, ToolResulted):
-        _require(state.step_open, event, "no step is open")
-        _require(event.step_no == state.step_no, event, "wrong step number")
         _require(
             event.tool_call_id in state.requested_calls
             and event.tool_call_id not in state.resolved_calls,
@@ -184,6 +222,36 @@ def apply(state: RunState | None, event: EventBase) -> RunState:
             update={
                 "resolved_calls": (*state.resolved_calls, event.tool_call_id),
                 "messages": (*state.messages, result),
+                "attempts": 0,
+                "retry_at": None,
+            }
+        )
+
+    if isinstance(event, RetryScheduled):
+        if event.target == "llm":
+            _require(
+                state.request is not None and state.response is None,
+                event,
+                "no unanswered request",
+            )
+        else:
+            _require(bool(state.requested_calls), event, "no tool was requested")
+        _require(event.attempt == state.attempts + 1, event, "wrong attempt")
+        return state.model_copy(
+            update={"attempts": event.attempt, "retry_at": event.retry_at}
+        )
+
+    if isinstance(event, ApprovalRequested):
+        _require(
+            event.tool_call_id in state.requested_calls
+            and event.tool_call_id not in state.resolved_calls,
+            event,
+            "no open request for this call",
+        )
+        return state.model_copy(
+            update={
+                "status": transition(state.status, RunStatus.WAITING_APPROVAL),
+                "retry_at": None,
             }
         )
 

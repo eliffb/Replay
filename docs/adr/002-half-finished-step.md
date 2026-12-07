@@ -1,7 +1,8 @@
 # ADR-002: Resuming a Half-Finished Step
 
 ## Status
-Accepted
+Accepted. The tool rule is superseded by
+[ADR-006](006-tool-lifecycle-and-unknown.md).
 
 ## Context
 A worker can die between any two events. The dangerous gaps are those where an

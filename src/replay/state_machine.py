@@ -28,7 +28,10 @@ ALLOWED_TRANSITIONS: dict[RunStatus, set[RunStatus]] = {
     },
     RunStatus.SUCCEEDED: set(),
     RunStatus.FAILED: set(),
-    RunStatus.DEAD: set(),
+    # Only through an explicit requeue from the dead letter queue.
+    RunStatus.DEAD: {
+        RunStatus.RUNNING,
+    },
 }
 
 

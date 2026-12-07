@@ -24,6 +24,7 @@ from replay.idgen import SystemIdGen
 from replay.llm.client import LLMClient
 from replay.llm.gemini import GeminiClient
 from replay.llm.mock import MockClient
+from replay.llm.ratelimit import RateLimitedClient, TokenBucket
 from replay.logging import setup_logging
 from replay.settings import database_url, env, redis_url
 from replay.tools.builtin import default_registry
@@ -58,6 +59,10 @@ async def run_worker(once: bool = False) -> None:
     worker_id = f"{socket.gethostname()}-{os.getpid()}"
     lease_ttl = timedelta(seconds=float(env("REPLAY_LEASE_SECONDS", "30")))
 
+    # LLM calls per second over all workers; 0 means no limit.
+    rate = float(env("REPLAY_LLM_RATE", "0"))
+    burst = int(env("REPLAY_LLM_BURST", "5"))
+
     with (
         psycopg.connect(database_url(), autocommit=True) as conn,
         psycopg.connect(database_url(), autocommit=True) as lease_conn,
@@ -68,6 +73,10 @@ async def run_worker(once: bool = False) -> None:
                 llm = GeminiClient(env("GEMINI_API_KEY", ""), http, SystemIdGen())
             else:
                 llm = MockClient(http)
+            limiter_redis = aioredis.Redis.from_url(redis_url())
+            if rate > 0:
+                bucket = TokenBucket(limiter_redis, "replay:llm-rate", rate, burst)
+                llm = RateLimitedClient(llm, bucket)
             worker = Worker(
                 conn,
                 lease_conn,
@@ -78,14 +87,17 @@ async def run_worker(once: bool = False) -> None:
                 lease_ttl=lease_ttl,
             )
             logger.info("Worker %s started", worker_id)
-            if once:
-                await worker.drain(stop.is_set)
-                return
-            redis = aioredis.Redis.from_url(redis_url())
             try:
-                await worker.serve(redis, stop.is_set)
+                if once:
+                    await worker.drain(stop.is_set)
+                    return
+                redis = aioredis.Redis.from_url(redis_url())
+                try:
+                    await worker.serve(redis, stop.is_set)
+                finally:
+                    await redis.aclose()
             finally:
-                await redis.aclose()
+                await limiter_redis.aclose()
 
 
 def main() -> None:

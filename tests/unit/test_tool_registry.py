@@ -5,10 +5,13 @@ import pytest
 from replay.tools.builtin import default_registry, echo_tool
 from replay.tools.registry import (
     InvalidToolArgumentsError,
+    ToolContext,
     ToolExecutionError,
     ToolRegistry,
     UnknownToolError,
 )
+
+CONTEXT = ToolContext(idempotency_key="k")
 
 
 @pytest.fixture
@@ -17,9 +20,9 @@ def registry(tmp_path: Path) -> ToolRegistry:
 
 
 async def test_valid_calls_run(registry: ToolRegistry) -> None:
-    assert await registry.execute("echo", {"text": "hi"}) == "hi"
+    assert await registry.execute("echo", {"text": "hi"}, CONTEXT) == "hi"
     url: dict[str, object] = {"url": "https://example.test/"}
-    assert await registry.execute("fake_http_get", url) == "page"
+    assert await registry.execute("fake_http_get", url, CONTEXT) == "page"
 
 
 @pytest.mark.parametrize(
@@ -31,21 +34,21 @@ async def test_invalid_arguments_are_rejected(
     registry: ToolRegistry, arguments: dict[str, object]
 ) -> None:
     with pytest.raises(InvalidToolArgumentsError):
-        await registry.execute("echo", arguments)
+        await registry.execute("echo", arguments, CONTEXT)
 
 
 async def test_invalid_arguments_never_reach_the_handler(
     registry: ToolRegistry, tmp_path: Path
 ) -> None:
     with pytest.raises(InvalidToolArgumentsError):
-        await registry.execute("sandbox_write_file", {"path": "a.txt"})
+        await registry.execute("sandbox_write_file", {"path": "a.txt"}, CONTEXT)
 
     assert not (tmp_path / "sandbox" / "a.txt").exists()
 
 
 async def test_unknown_tool(registry: ToolRegistry) -> None:
     with pytest.raises(UnknownToolError):
-        await registry.execute("delete_database", {})
+        await registry.execute("delete_database", {}, CONTEXT)
 
 
 def test_duplicate_registration_is_rejected() -> None:
@@ -57,7 +60,7 @@ def test_duplicate_registration_is_rejected() -> None:
 
 async def test_write_inside_sandbox(registry: ToolRegistry, tmp_path: Path) -> None:
     await registry.execute(
-        "sandbox_write_file", {"path": "notes/a.txt", "content": "ok"}
+        "sandbox_write_file", {"path": "notes/a.txt", "content": "ok"}, CONTEXT
     )
 
     written = tmp_path / "sandbox" / "notes" / "a.txt"
@@ -69,18 +72,18 @@ async def test_sandbox_escape_is_blocked(
     registry: ToolRegistry, tmp_path: Path, path: str
 ) -> None:
     with pytest.raises(ToolExecutionError):
-        await registry.execute("sandbox_write_file", {"path": path, "content": "x"})
+        await registry.execute(
+            "sandbox_write_file", {"path": path, "content": "x"}, CONTEXT
+        )
 
     assert not (tmp_path / "escape.txt").exists()
 
 
-async def test_absolute_path_is_blocked(
-    registry: ToolRegistry, tmp_path: Path
-) -> None:
+async def test_absolute_path_is_blocked(registry: ToolRegistry, tmp_path: Path) -> None:
     outside = tmp_path / "outside.txt"
     with pytest.raises(ToolExecutionError):
         await registry.execute(
-            "sandbox_write_file", {"path": str(outside), "content": "x"}
+            "sandbox_write_file", {"path": str(outside), "content": "x"}, CONTEXT
         )
 
     assert not outside.exists()

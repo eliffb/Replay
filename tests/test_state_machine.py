@@ -42,9 +42,10 @@ def test_failed_is_terminal() -> None:
         transition(RunStatus.FAILED, RunStatus.RUNNING)
 
 
-def test_dead_is_terminal() -> None:
+def test_dead_run_can_only_be_requeued() -> None:
+    assert transition(RunStatus.DEAD, RunStatus.RUNNING) == RunStatus.RUNNING
     with pytest.raises(ValueError):
-        transition(RunStatus.DEAD, RunStatus.RUNNING)
+        transition(RunStatus.DEAD, RunStatus.SUCCEEDED)
 
 
 def test_pending_cannot_skip_to_succeeded() -> None:

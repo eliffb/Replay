@@ -1,0 +1,6 @@
+# Week 5: a side effect that must happen exactly once.
+turns:
+  - tool_calls:
+      - name: fake_payment
+        arguments: { amount: "42" }
+  - content: "The payment is done."

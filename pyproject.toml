@@ -59,7 +59,10 @@ testpaths = ["tests"]
 pythonpath = ["src", "."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = "-ra"
+addopts = "-ra -m 'not chaos'"
+markers = [
+    "chaos: slow random-kill loop, run with -m chaos",
+]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "datetime.datetime.now" = { msg = "Use Clock instead." }
