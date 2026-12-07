@@ -56,6 +56,8 @@ Her birine 2–3 cümlelik cevap verebilmelisin:
 20. İzin kontrolü neden modelin dışında ve tek yerde?
 21. Onay beklemek neden bellekte değil event ile?
 22. Cevap gelmezse neden "hayır"?
+23. MCP neden adapter, çekirdek değil?
+24. Prompt injection'a karşı neyi çözdün, neyi çözemedin?
 
 ## D. Sistemi kır (deneyler)
 
@@ -73,9 +75,9 @@ Her birine 2–3 cümlelik cevap verebilmelisin:
 - `reconcile`, dış işlem hâlâ sürerken "yok" derse tool iki kez çalışabilir.
 - API'de kimlik doğrulama yok; ulaşan herkes onaylayabilir.
 - `LlmRequested`/`LlmResponded` içindeki argümanlar gizlenmiyor.
-- `read` tool'ları izin listesiz çalışıyor; gerçek bir HTTP tool'unda veri
-  sızdırma yolu olur.
-- `sandbox_write_file` ödeme defterinin üzerine yazabilir.
+- İzinli bir gönderme tool'u olan agent veri sızdırabilir (injection'ın tam
+  çözümü yok).
+- MCP yalnız stdio; çağrı başına process; sunucu kapalıysa worker açılmaz.
 - Onay süresinin dolması publisher'a bağlı.
 - 429 beklemeleri de deneme bütçesinden yer.
 - Mesajın teslim sayısı kullanılmıyor; ölü consumer adları Redis grubundan

@@ -465,6 +465,19 @@ Komutlar [week6_mimari.md](../week6_mimari.md) "Kendin dene" bölümünde.
 
 ---
 
+## Lab 15: MCP ve injection (Hafta 7)
+
+Komutlar [week7_mimari.md](../week7_mimari.md) "Kendin dene" bölümünde.
+
+| Deney | Bak | Anlaman gereken |
+|---|---|---|
+| `issues` run'ı | `runs show`, `comments.log` | MCP tool'u da claim ve event alıyor |
+| `--tool issues__add_comment` olmadan | `ToolDenied` | aynı izin hattı |
+| `events` içinde ikinci `LlmRequested` | `psql` ile `payload` | modele giden metin `<tool_output>` içinde |
+| `pytest tests/security -v` | senaryo adları | hangi saldırı hangi katmanda duruyor |
+
+---
+
 ## Lab sonunda kendini kontrol et
 
 Bunları **kendi cümlelerinle** söyleyebiliyor musun?

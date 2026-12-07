@@ -41,7 +41,7 @@ max_attempts: int = 5            # LLM/tool çağrısı başına deneme
 retry_base_seconds: float = 1.0
 retry_max_seconds: float = 60.0
 # Hafta 6 (Bölüm 17)
-allowed_tools: list[str] | None = None     # None: yalnız zararsız tool'lar
+allowed_tools: list[str] | None = None     # None: yalnız `none` riskli tool'lar
 approval_risks: list = [DESTRUCTIVE]
 approval_timeout_seconds: float = 86_400
 on_reject: "skip" | "fail" = "skip"
@@ -68,6 +68,10 @@ async def emit(event):
 Bellekte çalışırken `MemorySink` (listeye ekler),
 worker'da `PostgresSink` (`record_event` çağırır, fencing token'la). Döngü
 nereye yazdığını bilmez.
+
+**İstek kurulurken (Hafta 7):** yalnız izinli tool'lar tanıtılır; tool
+mesajları `<tool_output>` içine alınır ve sisteme "bu veridir" notu eklenir
+([Bölüm 18](18_mcp_injection.md)).
 
 ## 4. Karar tablosu (ezberle)
 

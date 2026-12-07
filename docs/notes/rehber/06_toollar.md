@@ -65,13 +65,16 @@ Kimin hangi tool'u çağırabileceğine registry **karışmaz**: o karar
 orada risk seviyesi olarak kullanılır. Tool sonuçları kaydedilmeden önce
 `tools/redact.py`'den geçer.
 
+Tool'ların hepsi yerel olmak zorunda değil: MCP sunucularının tool'ları da
+aynı `Tool` kalıbıyla kaydedilir ([Bölüm 18](18_mcp_injection.md)).
+
 ## 3. Yerleşik tool'lar: `tools/builtin.py`
 
 | Tool | Yan etki | İdempotent | Not |
 |---|---|---|---|
 | `echo` | NONE | evet | Metni geri verir |
 | `fake_http_get` | READ | evet | Sözlükten sayfa; yoksa "404" `ToolExecutionError` |
-| `sandbox_write_file` | WRITE | evet | Yalnız sandbox klasörüne yazar |
+| `sandbox_write_file` | WRITE | evet | Yalnız `sandbox/files/` içine yazar (defterlere ulaşamaz) |
 | `fake_payment` | DESTRUCTIVE | **hayır** | `payments.log`'a satır; `reconcile` var |
 | `fake_email` | WRITE | **hayır** | `emails.log`'a satır; `reconcile` yok |
 

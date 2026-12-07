@@ -4,7 +4,7 @@ Bu rehber, projeyi **sen yazmışsın gibi** bilmen için. Haftalık notlar
 (`week*_kavramlar.md`, `week*_mimari.md`) "ne yaptık" sorusunu cevaplıyor. Bu
 rehber ise "sıfırdan yazsaydım hangi sırayla, neyi neden yazardım?" sorusunu.
 
-**Kapsam:** Hafta 6 sonu. Projeye eklenen her şeyle birlikte
+**Kapsam:** Hafta 7 sonu. Projeye eklenen her şeyle birlikte
 bu rehber de güncellenir: değişen dosyanın bölümü düzeltilir, yeni bir katman
 gelirse yeni numaralı bölüm açılır ve aşağıdaki tabloya eklenir.
 
@@ -42,8 +42,9 @@ anlatabilmek ve testlerinden birini bozup neden bozulduğunu söyleyebilmek.
 | 15 | [Çalıştırarak öğren (lab)](15_calistirarak_ogren.md) | çalışan sistem | 4–5 |
 | 16 | [Idempotency, UNKNOWN, retry, DLQ](16_idempotency_retry_dlq.md) | `store/tool_executions.py`, `retry.py`, `llm/ratelimit.py` | 5 |
 | 17 | [İzin ve insan onayı](17_izin_onay.md) | `tools/policy.py`, `tools/redact.py`, `store/approvals.py` | 6 |
+| 18 | [MCP adaptörü ve prompt injection](18_mcp_injection.md) | `tools/mcp.py`, `tools/untrusted.py`, `tests/security/` | 7 |
 
-Yazılış sırasıyla okuyacaksan 16 ve 17'yi 11'den sonra oku.
+Yazılış sırasıyla okuyacaksan 16, 17 ve 18'i 11'den sonra oku.
 
 ## Tek cümlede proje
 
@@ -114,5 +115,6 @@ Kodu okurken "bu satır hangi değişmezi koruyor?" diye sor.
 | I3 | Eski worker yazamaz | `leases.check` |
 | I6 | Onay bekleyen run restart'tan sağ çıkar | `ApprovalRequested` / `ApprovalDecided` event'leri |
 | İzinsiz tool çalışmaz | Karar tek yerde | `policy.evaluate` |
+| MCP de aynı hattan geçer | Adaptör sıradan bir `Tool` üretir | `tools/mcp.py` |
 | I7 | Mesaj kaybolmaz | outbox + sweeper |
 | I8 | Aynı mesaj, tek etki | lease + event log |

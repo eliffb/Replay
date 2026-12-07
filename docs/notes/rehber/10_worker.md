@@ -95,6 +95,9 @@ anda tek komut çalıştırır.
 `_fail`: Durumu yeniden yükler, hâlâ `running` ise `RunFailed` yazar
 (fencing token'la).
 
+`worker/main.py` açılışta, `REPLAY_MCP_CONFIG` verilmişse MCP tool'larını
+keşfeder (Hafta 7).
+
 `_execute`: `agent_def`'i `AgentConfig` olarak doğrular (bozuksa
 `InvalidRunDefinition`), prompt yoksa yine düşürür, sonra `PostgresSink` ile
 `drive`.

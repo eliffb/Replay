@@ -20,7 +20,7 @@ def evaluate(allowed_tools, approval_risks, tool_name, risk) -> Verdict:
     if allowed_tools is not None:
         if tool_name not in allowed_tools:
             DENY
-    elif risk not in (NONE, READ):        # liste yok: yalnız zararsızlar
+    elif risk != NONE:                    # liste yok: dışarıya dokunmayanlar
         DENY
     if risk in approval_risks:
         REQUIRE_APPROVAL
@@ -29,8 +29,8 @@ def evaluate(allowed_tools, approval_risks, tool_name, risk) -> Verdict:
 
 | `allowed_tools` | Risk | Sonuç (`approval_risks=[destructive]`) |
 |---|---|---|
-| yok | none / read | izin |
-| yok | write / destructive | ret |
+| yok | none | izin |
+| yok | read / write / destructive | ret |
 | tool listede | none / read / write | izin |
 | tool listede | destructive | onay |
 | tool listede değil | hepsi | ret |
@@ -42,6 +42,9 @@ parametre eklemedik.
 
 Alternatif: kontrolü tool'un içine koymak. Reddettik: kurallar dağılır, yeni
 tool kontrolü unutabilir.
+
+`read` neden listesiz değil (Hafta 7'de değişti)? Bir HTTP GET'in URL'si de
+veri taşır: `?d=gizli`.
 
 ## 3. Döngüde: `judge` ve `handle_call`
 
