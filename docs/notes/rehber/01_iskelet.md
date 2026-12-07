@@ -1,0 +1,135 @@
+# Rehber 01: İskelet ve test edilebilirlik
+
+Hiçbir özellik yazmadan önce kurduğun zemin. Buradaki kararlar sonraki her
+dosyayı etkiliyor.
+
+## 1. Proje dosyası: `pyproject.toml`
+
+| Bölüm | Ne işe yarar? |
+|---|---|
+| `[project] dependencies` | Uygulamanın çalışması için gerekenler: fastapi, psycopg, pydantic, redis, typer... |
+| `[project.scripts] replay = "replay.cli.main:app"` | `uv run replay ...` komutu buradan gelir |
+| `[dependency-groups] dev` | Yalnız geliştirme: pytest, mypy, ruff, hypothesis, testcontainers |
+| `[tool.ruff]` | Satır uzunluğu 88, seçili kurallar |
+| `[tool.mypy] disallow_untyped_defs` | Tipsiz fonksiyon yazamazsın |
+| `[tool.pytest.ini_options] asyncio_mode = "auto"` | `async def test_...` ek işaret olmadan çalışır |
+
+**En ilginç satırlar:**
+
+```toml
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"datetime.datetime.now" = { msg = "Use Clock instead." }
+"uuid.uuid4" = { msg = "Use IdGen instead." }
+```
+
+Bu, kuralı **makineye** yazdırmak demek. Birisi `datetime.now()` yazarsa CI
+kırmızı olur. Yalnız `clock.py` ve `idgen.py` muaf (`per-file-ignores`).
+
+`src/` düzeni: kod `src/replay/` altında. Böylece testler kurulu paketi
+kullanır, "yanlışlıkla klasörden import" olmaz.
+
+## 2. Zaman ve kimlik: `clock.py`, `idgen.py`
+
+```python
+class Clock(Protocol):
+    def now(self) -> datetime: ...
+
+class SystemClock:
+    def now(self) -> datetime:
+        return datetime.now(UTC)
+
+class FakeClock:
+    def __init__(self, initial_time: datetime) -> None: ...
+    def now(self) -> datetime: return self._current_time
+    def advance(self, delta: timedelta) -> None: self._current_time += delta
+```
+
+**Neden?** Lease'in bitmesini test etmek için 30 saniye beklemek yerine
+`clock.advance(timedelta(seconds=31))` dersin. I3 testi tam olarak böyle
+çalışıyor.
+
+**`Protocol` nedir?** "Şu metoda sahip her şey olur" diyen yapısal tip.
+`SystemClock` `Clock`'tan miras almıyor ama `now()` metodu olduğu için mypy
+onu `Clock` kabul ediyor (duck typing'in tip kontrollü hâli).
+
+`IdGen` aynı fikir: `SystemIdGen` gerçek UUID, `FakeIdGen` `fake-id-1`,
+`fake-id-2`... üretir.
+
+**Kural:** Zaman ve rastgelelik dışarıdan **enjekte** edilir (dependency
+injection). Bu projede `now` hep parametre olarak iner:
+`record_event(..., now)`, `acquire(..., now, ttl)`.
+
+## 3. Ayarlar: `config.py` ve `settings.py`
+
+İki dosya var, çünkü tarihsel:
+
+| Dosya | Davranış | Kim kullanıyor? |
+|---|---|---|
+| `config.py` (Hafta 0) | `os.environ["DATABASE_URL"]`: yoksa **import anında** çöker | FastAPI (`main.py`, `routes.py`) |
+| `settings.py` (Hafta 3) | `env(name, default)`: yoksa geliştirme varsayılanı | Worker, CLI, publisher |
+
+`settings.py` fonksiyon olarak yazıldı (`database_url()`), sabit değil. Neden?
+Testler process başladıktan sonra ortam değişkenini değiştirip worker'ı
+başlatıyor; değer **çağrı anında** okunmalı.
+
+## 4. Loglama: `logging.py`
+
+`JsonFormatter` her log kaydını tek satır JSON yapar:
+
+```json
+{"level": "INFO", "message": "Working on run ...", "logger": "replay.worker.runner"}
+```
+
+**Neden JSON?** İnsan değil makine okuyacak (log toplama, filtreleme). Hata
+varsa `exception` alanına traceback eklenir.
+
+Kodda her modül `logger = logging.getLogger(__name__)` ile kendi logger'ını
+alır. `setup_logging()` yalnızca **giriş noktalarında** (CLI, worker main,
+FastAPI) çağrılır, kütüphane kodunda asla.
+
+## 5. Altyapı: `compose.yaml`
+
+| Servis | Profil | Not |
+|---|---|---|
+| `postgres:16` | `core` | Kalıcı volume, healthcheck `pg_isready` |
+| `redis:7` | `queue` | `--appendonly yes`: yeniden başlayınca mesajlar kalır |
+| `mock-llm` | `ai` | Projenin `Dockerfile`'ından build edilir |
+
+Profil: `docker compose --profile core up -d` yalnızca Postgres'i açar.
+İhtiyacın kadarını çalıştırırsın.
+
+## 6. CI: `.github/workflows/ci.yml`
+
+Her push'ta sırayla: `uv sync --locked` → `ruff check` → `mypy` → `pytest` →
+`docker build`. `--locked`: `uv.lock` `pyproject.toml` ile uyuşmuyorsa
+başarısız ol (biri bağımlılık ekleyip kilidi güncellemeyi unutmasın).
+
+## Kendin yaz
+
+1. Boş bir dosyaya `Clock` protokolünü, `SystemClock` ve `FakeClock`'u yaz.
+2. `FakeClock` kullanan bir test yaz: zamanı 5 sn ilerlet, farkı doğrula.
+3. `pyproject.toml`'da `uuid.uuid4`'ü yasaklayan satırı ezberden yaz.
+
+## Sorular
+
+1. Neden `datetime.now()` yasak? Yasak olmasaydı hangi test yazılamazdı?
+2. `config.py` ile `settings.py` farkı ne? Worker neden `config.py` kullanmıyor?
+3. `setup_logging()` neden kütüphane koduna konmaz?
+4. `uv sync --locked` neyi yakalar?
+
+<details><summary>Cevaplar</summary>
+
+1. Kod kendi saatini okursa test zamanı kontrol edemez. Lease süresinin
+   dolmasını veya sweeper'ın "60 sn dokunulmamış" kuralını test etmek için
+   gerçekten beklemek gerekirdi. I3 zombi testi `FakeClock.advance` ile
+   yazılıyor.
+2. `config.py` import anında ortam değişkenini zorunlu okur. `settings.py`
+   varsayılan verir ve her çağrıda yeniden okur. Worker'ı testler farklı
+   `DATABASE_URL` ile başlatıyor, ve geliştirmede `.env` olmadan da
+   çalışmalı.
+3. Loglamanın nasıl yapılacağına uygulama karar verir. Kütüphane global
+   logger'ı değiştirirse uygulamanın ayarını ezer.
+4. `pyproject.toml` değişmiş ama `uv.lock` güncellenmemişse CI durur. Her
+   makinede aynı sürümler kurulur.
+
+</details>
