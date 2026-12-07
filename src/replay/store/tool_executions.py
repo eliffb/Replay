@@ -116,6 +116,11 @@ def fail_attempt(
     )
 
 
+def allow_again(conn: psycopg.Connection, key: str, now: datetime) -> None:
+    """A human allowed one more attempt of an unknown call."""
+    _set_status(conn, key, "PENDING", now)
+
+
 def statuses(
     conn: psycopg.Connection, run_id: UUID | str
 ) -> list[tuple[str, str, int]]:

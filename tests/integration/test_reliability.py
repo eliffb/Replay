@@ -183,7 +183,9 @@ async def test_a_refused_call_stays_safe_to_repeat_after_dying(
     assert lease is not None
     state = start_run(conn, RUN, lease.token, NOW)
     sink = PostgresSink(conn, lease, FakeClock(NOW), 4)
-    config = AgentConfig(model="single_tool", max_attempts=2)
+    config = AgentConfig(
+        model="single_tool", max_attempts=2, allowed_tools=["echo"]
+    )
     while state.status is RunStatus.RUNNING:
         state = await drive(state, config, mock_llm, tools, sink)
 

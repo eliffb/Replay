@@ -22,6 +22,9 @@ from replay.core.fold import (
 )
 from replay.events import (
     AnyEvent,
+    ApprovalChoice,
+    ApprovalDecided,
+    ApprovalRequested,
     EventBase,
     RetryScheduled,
     RunCreated,
@@ -35,7 +38,7 @@ from replay.events import (
     parse_event,
 )
 from replay.state_machine import RunStatus
-from replay.store import dead_letters, leases, tool_executions
+from replay.store import approvals, dead_letters, leases, tool_executions
 from replay.store.events import RunNotFoundError, append_event
 from replay.store.outbox import enqueue_run
 from replay.tools.registry import idempotency_key
@@ -47,6 +50,10 @@ MAX_STALLS = 5
 
 class NotDeadError(Exception):
     """Only dead runs can be requeued."""
+
+
+class ApprovalError(Exception):
+    """The answer does not fit what the run is waiting for."""
 
 
 class BrokenRunError(Exception):
@@ -216,6 +223,25 @@ def record_event(
                 _fail_pending_call(conn, state, event.error_class, now)
             # The wake-up call, written with the decision to wait.
             enqueue_run(conn, run_id, now, available_at=event.retry_at)
+        elif isinstance(event, ApprovalRequested):
+            approvals.add(conn, event, now)
+        elif isinstance(event, ApprovalDecided):
+            approvals.close(conn, event, now)
+            asked = state.approval
+            if (
+                event.decision == "approve"
+                and asked is not None
+                and asked.kind == "unknown_outcome"
+            ):
+                # One more attempt. If it is lost too, we ask again.
+                tool_executions.allow_again(
+                    conn,
+                    idempotency_key(
+                        event.run_id, event.step_no, event.tool_call_id
+                    ),
+                    now,
+                )
+            enqueue_run(conn, run_id, now)
         elif isinstance(event, RunRequeued):
             conn.execute(
                 "UPDATE steps SET status = 'running' "
@@ -365,6 +391,70 @@ def requeue(conn: psycopg.Connection, run_id: UUID, now: datetime) -> None:
             enqueue_run(conn, run_id, now)
             return
         record_event(conn, run_id, event, state, now)
+
+
+def decide_approval(
+    conn: psycopg.Connection,
+    run_id: UUID,
+    tool_call_id: str,
+    decision: ApprovalChoice,
+    decided_by: str,
+    now: datetime,
+    comment: str = "",
+) -> None:
+    """Record a human's (or the timeout's) answer and wake the run up.
+
+    `tool_call_id` names the question being answered, so an answer meant for an
+    earlier question cannot approve a later one by accident.
+    """
+    with conn.transaction():
+        # The lock lets only one of two simultaneous answers through.
+        row = conn.execute(
+            "SELECT status FROM runs WHERE id = %s FOR UPDATE", (run_id,)
+        ).fetchone()
+        if row is None:
+            raise RunNotFoundError(str(run_id))
+        if row[0] != RunStatus.WAITING_APPROVAL.value:
+            raise ApprovalError(f"Run {run_id} is {row[0]}, not waiting for approval")
+        waiting = approvals.pending(conn, run_id)
+        if not waiting or waiting[0].tool_call_id != tool_call_id:
+            raise ApprovalError(f"Run {run_id} is not asking about {tool_call_id}")
+        expires = waiting[0].expires_at
+        if expires is not None and expires <= now and decided_by != "timeout":
+            raise ApprovalError("The question has expired")
+        try:
+            event = ApprovalDecided(
+                run_id=str(run_id),
+                step_no=waiting[0].step_no,
+                tool_call_id=tool_call_id,
+                decision=decision,
+                decided_by=decided_by,
+                comment=comment,
+            )
+            state = apply(load_state(conn, run_id), event)
+        except (InvalidEventError, ValidationError) as exc:
+            raise ApprovalError(str(exc)) from exc
+        record_event(conn, run_id, event, state, now)
+
+
+def expire_approvals(conn: psycopg.Connection, now: datetime) -> list[UUID]:
+    """Unanswered questions past their time are answered "no"."""
+    expired = []
+    for question in approvals.overdue(conn, now):
+        try:
+            decide_approval(
+                conn,
+                question.run_id,
+                question.tool_call_id,
+                "reject",
+                "timeout",
+                now,
+                "nobody answered in time",
+            )
+        except ApprovalError:
+            continue  # someone answered just now
+        expired.append(question.run_id)
+    return expired
 
 
 def _reset_stalls(conn: psycopg.Connection, run_id: UUID | str) -> None:

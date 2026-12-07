@@ -106,7 +106,7 @@ class ActTool:
 
 def _config(**options: object) -> AgentConfig:
     return AgentConfig.model_validate(
-        {"model": "x", "tool_timeout": 0.01, **options}
+        {"model": "x", "tool_timeout": 0.01, "allowed_tools": ["act"], **options}
     )
 
 

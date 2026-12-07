@@ -1,7 +1,7 @@
-# ADR-006: Tool Lifecycle, Unknown Outcomes and Retries
+# ADR-006: Tool Lifecycle, Unknown Outcomes, Permissions and Approval
 
 ## Status
-Accepted (permissions and human approval follow in week 6)
+Accepted. Permissions and approval added in week 6 (second part).
 
 ## Context
 A worker can die after a tool's side effect happened and before the result was
@@ -45,5 +45,62 @@ Option 3.
 - Claiming costs one extra transaction per tool call.
 - Runs interrupted before this change have no row, so their open call is
   treated as never started. All tools that existed then were idempotent.
-- A `waiting_approval` run cannot be resolved until week 6.
 - Supersedes the tool rule of [ADR-002](002-half-finished-step.md).
+
+# Permissions and human approval
+
+## Context
+What the model asks for is untrusted input: text it has read (a web page, a
+document, a tool result) can steer it. Some calls must not happen without a
+person, and a person may take hours.
+
+## Options
+1. Each tool checks permission itself. Rules scatter, and a new tool can forget.
+2. One policy function in front of every call.
+
+For waiting:
+
+1. The worker waits in memory. The question is lost with the process, and a
+   worker and its lease are held for hours.
+2. The question is an event; the run stops and any worker continues it later.
+
+## Decision
+Option 2 for both.
+
+- `tools.policy.evaluate(allowed_tools, approval_risks, tool, risk)` is pure and
+  returns `allow`, `deny` or `require_approval`. It does not look at the
+  arguments: there are no argument rules yet.
+- With an allow-list only listed tools run. Without one, only tools whose risk
+  is `none` or `read`. Risks in `approval_risks` (default: `destructive`) also
+  need a person. Denied tools are not offered to the model.
+- A refusal is recorded as `ToolDenied` with a reason and who refused, and the
+  model gets it as an error result.
+- `ApprovalRequested` moves the run to `waiting_approval`; the lease is
+  released. `ApprovalDecided` (`approve`, `reject`, `mark_done`) and the wake-up
+  message are written in one transaction. The `approvals` table is a view of
+  these events for listing and expiry.
+- An answer names the `tool_call_id` it answers. Only one answer is accepted.
+- Silence is "no": the publisher rejects overdue questions (default 24 h), and a
+  late "yes" is refused.
+- Rejection skips the call (`on_reject: skip`) or fails the run (`fail`).
+- For an unknown outcome, `approve` allows one more attempt (if that is lost
+  too, we ask again); `mark_done` records that it already happened.
+- Arguments in `ToolRequested`, `ApprovalRequested` and `tool_executions` are
+  redacted; results are redacted and cut at 20,000 characters. The tool itself
+  gets the real arguments.
+
+## Consequences
+- A waiting run holds no worker and survives restarts of all of them (I6).
+- Behaviour change: an agent definition without `allowed_tools` can no longer
+  use `write` or `destructive` tools. Runs created before this change are
+  affected too, including ones already waiting: `approve` is then overruled by
+  the policy.
+- `LlmRequested` and `LlmResponded` are not redacted: they must replay exactly.
+- The approver sees redacted arguments, so approves those fields unseen.
+- The API has no authentication. Anyone who can reach it can approve.
+- Expiry needs the publisher to be running.
+- An answer that arrives while the asking worker still holds the lease is only
+  picked up by the sweeper, about a minute later.
+
+See the [threat model](../threat-model.md).
+

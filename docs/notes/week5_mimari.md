@@ -77,7 +77,8 @@ Migration'dan sonra ilk worker eski bozuk run'larını DLQ'ya taşır:
 **Ödemede çökme (reconcile var):**
 
 ```powershell
-$id = uv run replay runs create "odeme" --model payment
+# Hafta 6'dan beri riskli tool izin ister:
+$id = uv run replay runs create "odeme" --model payment --tool fake_payment --no-approval
 $env:REPLAY_CRASH_AT = "after:side-effect"
 uv run replay worker --once
 Remove-Item Env:REPLAY_CRASH_AT
@@ -87,7 +88,7 @@ uv run replay runs show $id          # succeeded, fake_payment SUCCEEDED
 Get-Content .sandbox\payments.log    # bu run için tek satır
 ```
 
-**E-postada çökme (reconcile yok):** `--model email` ile aynısı. Sonuç
+**E-postada çökme (reconcile yok):** `--model email --tool fake_email` ile aynısı. Sonuç
 `waiting_approval`, tool `UNKNOWN`.
 
 **Retry ve DLQ:** Mock sunucuyu durdur (`docker stop replay-mock-llm`),
@@ -99,7 +100,8 @@ publisher ve worker açıkken run oluştur, `uv run replay events <id>` ile
 
 ## Bilinen sınırlar
 
-- `waiting_approval`'daki run'ı sürdürmenin yolu henüz yok (Hafta 6).
+- `waiting_approval`'daki run'ı sürdürmek Hafta 6'da geldi
+  ([week6_mimari.md](week6_mimari.md)).
 - `reconcile` karşı servis henüz işlemi bitirmemişken "yok" derse tool iki kez
   çalışabilir. Gerçek serviste idempotency key'i de göndermek gerekir.
 - LLM 429 beklemesi de deneme bütçesinden yer.

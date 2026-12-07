@@ -20,7 +20,13 @@ import uvicorn
 from mock_llm.server import create_app
 from replay.clock import SystemClock
 from replay.state_machine import RunStatus
-from replay.store.runs import create_run, load_events, load_state
+from replay.store import approvals
+from replay.store.runs import (
+    create_run,
+    decide_approval,
+    load_events,
+    load_state,
+)
 from replay.tools.builtin import ledger_entries
 
 RUN_ID = UUID(int=1)
@@ -88,10 +94,21 @@ def start_worker(fresh_database_url: str, mock_url: str, tmp_path: Path) -> Star
     return start
 
 
+# The scenarios that use a tool with side effects must be allowed to.
+PERMISSIONS: dict[str, dict[str, object]] = {
+    "payment": {"allowed_tools": ["fake_payment"], "approval_risks": []},
+    "email": {"allowed_tools": ["fake_email"]},
+}
+
+
+def _agent(model: str) -> dict[str, object]:
+    return {"model": model, **PERMISSIONS.get(model, {})}
+
+
 def _create(url: str, model: str) -> None:
     with psycopg.connect(url, autocommit=True) as conn:
         create_run(
-            conn, RUN_ID, {"model": model}, {"prompt": "go"}, SystemClock().now()
+            conn, RUN_ID, _agent(model), {"prompt": "go"}, SystemClock().now()
         )
 
 
@@ -231,6 +248,45 @@ def test_t7_unknown_email_is_never_resent_blindly(
     assert len(ledger_entries(tmp_path / "emails.log")) == sent
 
 
+@pytest.mark.parametrize(
+    "crash_at", ["before:ApprovalRequested", "after:ApprovalRequested"]
+)
+def test_i6_killed_while_asking_then_approved(
+    crash_at: str,
+    fresh_database_url: str,
+    start_worker: StartWorker,
+    tmp_path: Path,
+) -> None:
+    definition: dict[str, object] = {
+        "model": "payment",
+        "allowed_tools": ["fake_payment"],
+    }
+    with psycopg.connect(fresh_database_url, autocommit=True) as conn:
+        create_run(conn, RUN_ID, definition, {"prompt": "go"}, SystemClock().now())
+
+    assert start_worker(crash_at).wait(timeout=60) == 137
+    _lease_runs_out(fresh_database_url)
+    assert start_worker(None).wait(timeout=60) == 0
+    assert start_worker(None).wait(timeout=60) == 0  # restarts change nothing
+    assert _history(fresh_database_url)[0] is RunStatus.WAITING_APPROVAL
+    assert ledger_entries(tmp_path / "payments.log") == []
+
+    with psycopg.connect(fresh_database_url, autocommit=True) as conn:
+        [question] = approvals.pending(conn)
+        decide_approval(
+            conn,
+            RUN_ID,
+            question.tool_call_id,
+            "approve",
+            "elif",
+            SystemClock().now(),
+        )
+    assert start_worker(None).wait(timeout=60) == 0
+
+    assert _history(fresh_database_url)[0] is RunStatus.SUCCEEDED
+    assert len(ledger_entries(tmp_path / "payments.log")) == 1
+
+
 ALL_POINTS = [
     "before:StepStarted",
     "after:StepStarted",
@@ -265,7 +321,7 @@ def test_i2_hundred_kills_no_double_side_effect(
             create_run(
                 conn,
                 run_id,
-                {"model": model},
+                _agent(model),
                 {"prompt": "go"},
                 SystemClock().now(),
             )

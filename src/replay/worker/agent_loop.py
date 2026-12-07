@@ -12,12 +12,15 @@ import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from replay.core.fold import RunState, apply, fold
 from replay.events import (
+    ApprovalDecided,
+    ApprovalKind,
     ApprovalRequested,
     EventBase,
     LlmRequested,
@@ -30,6 +33,7 @@ from replay.events import (
     RunSucceeded,
     StepCompleted,
     StepStarted,
+    ToolDenied,
     ToolRequested,
     ToolResulted,
 )
@@ -39,8 +43,11 @@ from replay.llm.types import LLMRequest, Message, ToolCall
 from replay.retry import RetryPolicy
 from replay.state_machine import RunStatus
 from replay.tools.claims import Claim, ToolIntent
+from replay.tools.policy import Decision, Verdict, evaluate
+from replay.tools.redact import clean_result, redact_arguments
 from replay.tools.registry import (
     RetryableToolError,
+    SideEffect,
     Tool,
     ToolContext,
     ToolError,
@@ -69,6 +76,14 @@ class AgentConfig(BaseModel):
     max_attempts: int = Field(default=5, ge=1)
     retry_base_seconds: float = Field(default=1.0, ge=0)
     retry_max_seconds: float = Field(default=60.0, ge=0)
+    # Permissions (replay.tools.policy). None: only tools that change nothing.
+    allowed_tools: list[str] | None = None
+    approval_risks: list[SideEffect] = Field(
+        default_factory=lambda: [SideEffect.DESTRUCTIVE]
+    )
+    # An unanswered question counts as "no" after this long.
+    approval_timeout_seconds: float = Field(default=86_400.0, gt=0)
+    on_reject: Literal["skip", "fail"] = "skip"
 
 
 class EventSink(Protocol):
@@ -151,16 +166,84 @@ async def drive(
             )
         )
 
-    async def ask_human(call: ToolCall) -> None:
+    def judge(name: str) -> tuple[Tool | None, Verdict]:
+        tool = _find_tool(tools, name)
+        verdict = evaluate(
+            config.allowed_tools,
+            config.approval_risks,
+            name,
+            tool.side_effect if tool else None,
+        )
+        return tool, verdict
+
+    async def ask_human(call: ToolCall, kind: ApprovalKind, reason: str) -> None:
+        tool = _find_tool(tools, call.name)
         await emit(
             ApprovalRequested(
                 run_id=state.run_id,
                 step_no=state.step_no,
                 tool_call_id=call.id,
                 tool_name=call.name,
-                reason=f"{call.name} may already have run and cannot be checked",
+                reason=reason,
+                kind=kind,
+                arguments=_redacted(call.arguments),
+                risk=tool.side_effect.value if tool else "",
+                expires_at=policy.clock.now()
+                + timedelta(seconds=config.approval_timeout_seconds),
             )
         )
+
+    async def ask_about_unknown(call: ToolCall) -> None:
+        await ask_human(
+            call,
+            "unknown_outcome",
+            f"{call.name} may already have run and cannot be checked",
+        )
+
+    async def deny(call: ToolCall, reason: str, decided_by: str) -> None:
+        await emit(
+            ToolDenied(
+                run_id=state.run_id,
+                step_no=state.step_no,
+                tool_call_id=call.id,
+                tool_name=call.name,
+                reason=reason,
+                decided_by=decided_by,
+            )
+        )
+
+    async def handle_call(call: ToolCall) -> bool:
+        """A requested call: permission first. True if the loop must stop."""
+        answer = state.approval
+        if answer is not None and answer.tool_call_id != call.id:
+            answer = None
+
+        if answer is not None and answer.decision == "reject":
+            reason = answer.comment or "rejected"
+            if answer.kind == "unknown_outcome":
+                reason += " (not run again; whether it ran before is unknown)"
+            if config.on_reject == "fail":
+                await fail("ApprovalRejected", f"{call.name}: {reason}")
+            else:
+                await deny(call, reason, answer.decided_by)
+            return False
+        if answer is not None and answer.decision == "mark_done":
+            done = answer.comment or "A human confirmed that this already happened"
+            await record_result(call, clean_result(done), False)
+            return False
+
+        tool, verdict = judge(call.name)
+        if verdict.decision is Decision.DENY:
+            await deny(call, verdict.reason, "policy")
+            return False
+        approved = answer is not None and answer.decision == "approve"
+        if verdict.decision is Decision.REQUIRE_APPROVAL and not approved:
+            assert tool is not None
+            # Do not bother a human with a call that cannot run anyway.
+            if _arguments_are_valid(tools, call):
+                await ask_human(call, "permission", verdict.reason)
+                return True
+        return await call_tool(call)
 
     async def record_result(call: ToolCall, content: str, is_error: bool) -> None:
         await emit(
@@ -174,7 +257,7 @@ async def drive(
         )
 
     async def call_tool(call: ToolCall) -> bool:
-        """One attempt at a requested call. True if the loop must stop."""
+        """One attempt at a permitted call. True if the loop must stop."""
         tool = _find_tool(tools, call.name)
         intent = ToolIntent(
             key=idempotency_key(state.run_id, state.step_no, call.id),
@@ -183,7 +266,7 @@ async def drive(
             tool_call_id=call.id,
             tool_name=call.name,
             schema_version=tool.schema_version if tool else "",
-            arguments=call.arguments,
+            arguments=_redacted(call.arguments),
         )
         context = ToolContext(idempotency_key=intent.key)
         # An unknown tool cannot do anything, so repeating it is harmless.
@@ -197,7 +280,7 @@ async def drive(
             if not repeatable:
                 assert tool is not None
                 if tool.reconcile is None:
-                    await ask_human(call)
+                    await ask_about_unknown(call)
                     return True
                 try:
                     async with asyncio.timeout(config.tool_timeout):
@@ -207,7 +290,7 @@ async def drive(
                     await retry_later("tool", "ReconcileFailed", str(exc))
                     return True
                 if found is not None:
-                    await record_result(call, found, False)  # it did happen
+                    await record_result(call, clean_result(found), False)  # it did
                     return False
             await sink.claim_tool(intent, rerun=True)
 
@@ -219,7 +302,7 @@ async def drive(
             assert tool is not None
             await sink.mark_tool_unknown(intent)
             if tool.reconcile is None:
-                await ask_human(call)
+                await ask_about_unknown(call)
             else:
                 await retry_later("tool", "ToolOutcomeUnknown", result.content)
             return True
@@ -250,7 +333,12 @@ async def drive(
                     system=config.system,
                     max_tokens=config.max_tokens,
                     messages=list(state.messages),
-                    tools=tools.specs(),
+                    # The model only hears about tools it may use.
+                    tools=[
+                        spec
+                        for spec in tools.specs()
+                        if judge(spec.name)[1].decision is not Decision.DENY
+                    ],
                 )
                 await emit(
                     LlmRequested(
@@ -302,16 +390,18 @@ async def drive(
             # One at a time, in the order the model asked (replay needs it).
             call = state.pending_calls[0]
             if call.id not in state.requested_calls:
+                tool = _find_tool(tools, call.name)
                 await emit(
                     ToolRequested(
                         run_id=run_id,
                         step_no=step_no,
                         tool_name=call.name,
                         tool_call_id=call.id,
-                        arguments=call.arguments,
+                        arguments=_redacted(call.arguments),
+                        tool_version=tool.schema_version if tool else "",
                     )
                 )
-            if await call_tool(call):
+            if await handle_call(call):
                 break
 
     return state
@@ -322,6 +412,21 @@ def _find_tool(tools: ToolRegistry, name: str) -> Tool | None:
         return tools.get(name)
     except UnknownToolError:
         return None
+
+
+def _redacted(arguments: dict[str, object]) -> dict[str, object]:
+    """For records people read; the tool itself gets the real values."""
+    cleaned = redact_arguments(arguments)
+    assert isinstance(cleaned, dict)
+    return cleaned
+
+
+def _arguments_are_valid(tools: ToolRegistry, call: ToolCall) -> bool:
+    try:
+        tools.validate(call.name, call.arguments)
+    except ToolError:
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -339,12 +444,11 @@ async def _run_tool(
     try:
         async with asyncio.timeout(timeout):
             content = await tools.execute(call.name, call.arguments, context)
-        # Postgres jsonb cannot store NUL characters.
-        return _ToolOutcome("ok", content.replace("\x00", "�"))
+        return _ToolOutcome("ok", clean_result(content))
     except RetryableToolError as exc:
         return _ToolOutcome("retry", str(exc))
     except ToolError as exc:
-        return _ToolOutcome("error", str(exc))
+        return _ToolOutcome("error", clean_result(str(exc)))
     except TimeoutError:
         return _ToolOutcome(
             "ambiguous", f"Tool {call.name} timed out after {timeout}s"
@@ -382,6 +486,15 @@ class MemorySink:
         if isinstance(event, ToolResulted):
             key = idempotency_key(event.run_id, event.step_no, event.tool_call_id)
             self.claims[key] = "DONE"
+        elif (
+            isinstance(event, ApprovalDecided)
+            and event.decision == "approve"
+            and state.approval is not None
+            and state.approval.kind == "unknown_outcome"
+        ):
+            # The human allows one more attempt.
+            key = idempotency_key(event.run_id, event.step_no, event.tool_call_id)
+            self.claims[key] = "FAILED"
         elif isinstance(event, RetryScheduled) and event.target == "tool":
             call = state.pending_calls[0]
             key = idempotency_key(event.run_id, event.step_no, call.id)

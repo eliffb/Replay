@@ -9,22 +9,26 @@ import typer
 
 from replay.clock import SystemClock
 from replay.core.fold import InvalidEventError
+from replay.events import ApprovalChoice
 from replay.idgen import SystemIdGen
 from replay.logging import setup_logging
 from replay.migrate import MigrationError, apply_migrations
 from replay.queue.publisher import run_publisher
 from replay.settings import database_url
-from replay.store import dead_letters, tool_executions
+from replay.store import approvals, dead_letters, tool_executions
 from replay.store.events import RunNotFoundError
 from replay.store.runs import (
+    ApprovalError,
     NotDeadError,
     create_run,
+    decide_approval,
     get_run,
     list_runs,
     load_events,
     load_state,
     requeue,
 )
+from replay.tools.registry import SideEffect
 from replay.worker.agent_loop import AgentConfig
 from replay.worker.main import run_worker
 
@@ -35,6 +39,13 @@ app.add_typer(runs_app, name="runs")
 app.add_typer(db_app, name="db")
 dlq_app = typer.Typer(help="Runs the engine gave up on.", no_args_is_help=True)
 app.add_typer(dlq_app, name="dlq")
+approvals_app = typer.Typer(help="Questions waiting for you.", no_args_is_help=True)
+app.add_typer(approvals_app, name="approvals")
+
+
+_TOOLS = typer.Option(
+    None, "--tool", help="Allow this tool (repeatable). None: harmless ones."
+)
 
 
 def _connect() -> psycopg.Connection:
@@ -81,10 +92,27 @@ def create(
     prompt: str,
     model: str = typer.Option("single_tool", help="Model or mock scenario name."),
     max_steps: int = typer.Option(10, min=1),
+    tool: list[str] | None = _TOOLS,
+    no_approval: bool = typer.Option(
+        False, "--no-approval", help="Do not ask before destructive tools."
+    ),
+    on_reject: str = typer.Option("skip", help="skip or fail"),
 ) -> None:
     """Queue a new run."""
     run_id = SystemIdGen().new_id()
-    config = AgentConfig(model=model, max_steps=max_steps)
+    try:
+        config = AgentConfig.model_validate(
+            {
+                "model": model,
+                "max_steps": max_steps,
+                "allowed_tools": tool or None,
+                "approval_risks": [] if no_approval else [SideEffect.DESTRUCTIVE],
+                "on_reject": on_reject,
+            }
+        )
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from None
     with _connect() as conn:
         create_run(
             conn,
@@ -182,6 +210,66 @@ def dlq_requeue(run_id: UUID) -> None:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from None
     typer.echo(f"Requeued {run_id}")
+
+
+@approvals_app.command("list")
+def approvals_list(limit: int = typer.Option(50, min=1)) -> None:
+    """Open questions, oldest first."""
+    with _connect() as conn:
+        waiting = approvals.pending(conn, limit=limit)
+    for question in waiting:
+        typer.echo(f"{question.run_id}  {question.kind}")
+        typer.echo(f"  {question.tool} {json.dumps(question.arguments)}")
+        typer.echo(f"  why: {question.reason}")
+        if question.expires_at is not None:
+            typer.echo(f"  expires: {question.expires_at:%Y-%m-%d %H:%M:%S %Z}")
+    if not waiting:
+        typer.echo("Nothing is waiting for approval.")
+
+
+def _answer(run_id: UUID, decision: ApprovalChoice, by: str, comment: str) -> None:
+    try:
+        with _connect() as conn:
+            waiting = approvals.pending(conn, run_id)
+            if not waiting:
+                raise ApprovalError(f"Run {run_id} is not waiting for approval")
+            decide_approval(
+                conn,
+                run_id,
+                waiting[0].tool_call_id,
+                decision,
+                by,
+                SystemClock().now(),
+                comment,
+            )
+    except RunNotFoundError:
+        raise _not_found(run_id) from None
+    except ApprovalError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(f"{decision}: {run_id}")
+
+
+_BY = typer.Option("cli", "--by", help="Who is answering.")
+_COMMENT = typer.Option("", "--comment")
+
+
+@approvals_app.command("approve")
+def approve(run_id: UUID, by: str = _BY, comment: str = _COMMENT) -> None:
+    """Let the tool run."""
+    _answer(run_id, "approve", by, comment)
+
+
+@approvals_app.command("reject")
+def reject(run_id: UUID, by: str = _BY, comment: str = _COMMENT) -> None:
+    """Do not let the tool run."""
+    _answer(run_id, "reject", by, comment)
+
+
+@approvals_app.command("done")
+def mark_done(run_id: UUID, by: str = _BY, comment: str = _COMMENT) -> None:
+    """An unknown outcome turned out to have happened."""
+    _answer(run_id, "mark_done", by, comment)
 
 
 if __name__ == "__main__":

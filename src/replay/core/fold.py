@@ -10,6 +10,9 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
 from replay.events import (
+    ApprovalChoice,
+    ApprovalDecided,
+    ApprovalKind,
     ApprovalRequested,
     EventBase,
     LlmRequested,
@@ -23,6 +26,7 @@ from replay.events import (
     RunSucceeded,
     StepCompleted,
     StepStarted,
+    ToolDenied,
     ToolRequested,
     ToolResulted,
 )
@@ -30,11 +34,23 @@ from replay.llm.types import LLMRequest, LLMResponse, Message, ToolCall
 from replay.state_machine import RunStatus, transition
 
 # Bump when RunState changes shape: older snapshots are then ignored.
-STATE_VERSION = 2
+STATE_VERSION = 3
 
 
 class InvalidEventError(Exception):
     """The event cannot follow the events before it."""
+
+
+class ApprovalState(BaseModel):
+    """The open question about a tool call, or its latest answer."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    tool_call_id: str
+    kind: ApprovalKind
+    decision: ApprovalChoice | None = None
+    decided_by: str = ""
+    comment: str = ""
 
 
 class RunState(BaseModel):
@@ -58,6 +74,8 @@ class RunState(BaseModel):
     # Failed attempts of the current action, and when to try it again.
     attempts: int = 0
     retry_at: datetime | None = None
+
+    approval: ApprovalState | None = None
 
     @property
     def pending_calls(self) -> list[ToolCall]:
@@ -110,6 +128,36 @@ def apply(state: RunState | None, event: EventBase) -> RunState:
             }
         )
 
+    if isinstance(event, ApprovalDecided):
+        _require(
+            state.status is RunStatus.WAITING_APPROVAL, event, "nothing was asked"
+        )
+        asked = state.approval
+        _require(
+            asked is not None and asked.tool_call_id == event.tool_call_id,
+            event,
+            "not the call that is waiting",
+        )
+        assert asked is not None
+        _require(
+            event.decision != "mark_done" or asked.kind == "unknown_outcome",
+            event,
+            "a call that never started cannot be marked done",
+        )
+        answer_state = asked.model_copy(
+            update={
+                "decision": event.decision,
+                "decided_by": event.decided_by,
+                "comment": event.comment,
+            }
+        )
+        return state.model_copy(
+            update={
+                "status": transition(state.status, RunStatus.RUNNING),
+                "approval": answer_state,
+            }
+        )
+
     _require(state.status is RunStatus.RUNNING, event, "run is not running")
 
     if isinstance(event, RunDead):
@@ -151,6 +199,7 @@ def apply(state: RunState | None, event: EventBase) -> RunState:
                 "resolved_calls": (),
                 "attempts": 0,
                 "retry_at": None,
+                "approval": None,
             }
         )
 
@@ -160,6 +209,7 @@ def apply(state: RunState | None, event: EventBase) -> RunState:
         | LlmResponded
         | ToolRequested
         | ToolResulted
+        | ToolDenied
         | StepCompleted
         | RetryScheduled
         | ApprovalRequested,
@@ -205,18 +255,23 @@ def apply(state: RunState | None, event: EventBase) -> RunState:
             }
         )
 
-    if isinstance(event, ToolResulted):
+    if isinstance(event, ToolResulted | ToolDenied):
         _require(
             event.tool_call_id in state.requested_calls
             and event.tool_call_id not in state.resolved_calls,
             event,
             "no open request for this call",
         )
+        if isinstance(event, ToolResulted):
+            content = str(event.result.get("content", ""))
+            is_error = event.is_error
+        else:
+            content, is_error = f"Not allowed: {event.reason}", True
         result = Message(
             role="tool",
             tool_call_id=event.tool_call_id,
-            content=str(event.result.get("content", "")),
-            is_error=event.is_error,
+            content=content,
+            is_error=is_error,
         )
         return state.model_copy(
             update={
@@ -224,6 +279,7 @@ def apply(state: RunState | None, event: EventBase) -> RunState:
                 "messages": (*state.messages, result),
                 "attempts": 0,
                 "retry_at": None,
+                "approval": None,
             }
         )
 
@@ -252,6 +308,9 @@ def apply(state: RunState | None, event: EventBase) -> RunState:
             update={
                 "status": transition(state.status, RunStatus.WAITING_APPROVAL),
                 "retry_at": None,
+                "approval": ApprovalState(
+                    tool_call_id=event.tool_call_id, kind=event.kind
+                ),
             }
         )
 

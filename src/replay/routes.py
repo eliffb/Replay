@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from uuid import UUID
 
 import psycopg
@@ -6,9 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from replay.clock import SystemClock
 from replay.config import DATABASE_URL
+from replay.events import ApprovalChoice
 from replay.idgen import SystemIdGen
 from replay.state_machine import RunStatus
-from replay.store import runs
+from replay.store import approvals, runs
+from replay.store.events import RunNotFoundError
 from replay.worker.agent_loop import AgentConfig
 
 router = APIRouter()
@@ -140,3 +143,44 @@ def get_run_events(run_id: UUID) -> list[dict[str, object]]:
             status_code=500,
             detail="Could not retrieve run events",
         ) from exc
+
+
+class ApprovalAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tool_call_id: str = Field(min_length=1)
+    decision: ApprovalChoice
+    decided_by: str = Field(min_length=1, max_length=100)
+    comment: str = Field(default="", max_length=2000)
+
+
+@router.get("/runs/{run_id}/approvals")
+def get_approvals(run_id: UUID) -> list[dict[str, object]]:
+    """The open question of a run, if it is waiting."""
+    with psycopg.connect(DATABASE_URL) as conn:
+        try:
+            runs.get_run(conn, run_id)
+        except RunNotFoundError:
+            raise HTTPException(status_code=404, detail="Run not found") from None
+        return [asdict(question) for question in approvals.pending(conn, run_id)]
+
+
+# No authentication yet: whoever can reach the API can approve. Local use only.
+@router.post("/runs/{run_id}/approvals")
+def post_approval(run_id: UUID, answer: ApprovalAnswer) -> dict[str, str]:
+    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
+        try:
+            runs.decide_approval(
+                conn,
+                run_id,
+                answer.tool_call_id,
+                answer.decision,
+                answer.decided_by,
+                clock.now(),
+                answer.comment,
+            )
+        except RunNotFoundError:
+            raise HTTPException(status_code=404, detail="Run not found") from None
+        except runs.ApprovalError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {"id": str(run_id), "status": RunStatus.RUNNING.value}

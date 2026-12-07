@@ -46,6 +46,21 @@ uv run replay runs list
 `uv run replay dlq list` shows runs the engine gave up on;
 `uv run replay dlq requeue <id>` gives one another chance.
 
+### Permissions and approval
+
+An agent may use only the tools it is given; without a list, only tools that
+change nothing. Destructive tools also wait for a person:
+
+```bash
+uv run replay runs create "pay" --model payment --tool fake_payment
+uv run replay approvals list
+uv run replay approvals approve <id> --by you     # or: reject, done
+```
+
+The same is available as `GET`/`POST /runs/{id}/approvals`. The API has no
+authentication: keep it local. See the
+[threat model](docs/threat-model.md).
+
 `.env.example` lists the settings; the API (`uvicorn replay.main:app`) needs a
 `.env` copied from it.
 

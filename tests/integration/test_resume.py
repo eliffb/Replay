@@ -119,7 +119,7 @@ async def test_non_idempotent_tool_is_not_blindly_repeated(
 ) -> None:
     calls: list[ToolArguments] = []
     tools = _email_tool(calls)
-    config = AgentConfig(model="single_tool")
+    config = AgentConfig(model="single_tool", allowed_tools=["echo"])
     _, full = await _continue(START, config, llm, tools)
     requested = next(i for i, e in enumerate(full) if isinstance(e, ToolRequested))
     calls.clear()

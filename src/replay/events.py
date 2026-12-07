@@ -48,7 +48,8 @@ class ToolRequested(EventBase):
     step_no: int = Field(ge=1)
     tool_name: str
     tool_call_id: str
-    arguments: dict[str, object]
+    arguments: dict[str, object]  # secrets redacted
+    tool_version: str = ""  # hash of the tool's argument schema
 
 
 class ToolResulted(EventBase):
@@ -92,8 +93,24 @@ class RetryScheduled(EventBase):
     error_message: str
 
 
+class ToolDenied(EventBase):
+    """The call will not run: refused by the policy or by a human."""
+
+    event_type: Literal["ToolDenied"] = "ToolDenied"
+    run_id: str
+    step_no: int = Field(ge=1)
+    tool_call_id: str
+    tool_name: str
+    reason: str
+    decided_by: str  # "policy", "timeout" or who rejected it
+
+
+ApprovalKind = Literal["permission", "unknown_outcome"]
+ApprovalChoice = Literal["approve", "reject", "mark_done"]
+
+
 class ApprovalRequested(EventBase):
-    """Nobody can tell whether the tool call happened; a human must decide."""
+    """A human must decide before the run can go on."""
 
     event_type: Literal["ApprovalRequested"] = "ApprovalRequested"
     run_id: str
@@ -101,6 +118,22 @@ class ApprovalRequested(EventBase):
     tool_call_id: str
     tool_name: str
     reason: str
+    # Defaults match events written before permissions existed.
+    kind: ApprovalKind = "unknown_outcome"
+    arguments: dict[str, object] = Field(default_factory=dict)
+    risk: str = ""
+    expires_at: AwareDatetime | None = None
+
+
+class ApprovalDecided(EventBase):
+    event_type: Literal["ApprovalDecided"] = "ApprovalDecided"
+    run_id: str
+    step_no: int = Field(ge=1)
+    tool_call_id: str
+    # mark_done: "it already happened", only for an unknown outcome.
+    decision: ApprovalChoice
+    decided_by: str = Field(min_length=1)
+    comment: str = ""
 
 
 class RunDead(EventBase):
@@ -130,6 +163,8 @@ AnyEvent = Annotated[
     | RunFailed
     | RetryScheduled
     | ApprovalRequested
+    | ApprovalDecided
+    | ToolDenied
     | RunDead
     | RunRequeued,
     Field(discriminator="event_type"),

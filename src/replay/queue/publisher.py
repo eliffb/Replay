@@ -21,6 +21,7 @@ from replay.logging import setup_logging
 from replay.queue.streams import xadd_all
 from replay.settings import database_url, redis_url
 from replay.store.outbox import publish_batch, sweep_orphans
+from replay.store.runs import expire_approvals
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,8 @@ class Publisher:
         )
 
     def sweep_once(self) -> int:
+        for run_id in expire_approvals(self._conn, self._clock.now()):
+            logger.warning("Nobody answered for run %s in time; rejected", run_id)
         run_ids = sweep_orphans(self._conn, self._clock.now(), self._sweep_grace)
         for run_id in run_ids:
             logger.warning("Run %s has no owner; announcing it again", run_id)
