@@ -96,6 +96,10 @@ başlarken `setup_telemetry` çağırır; endpoint ayarlı değilse hiçbir şey
 **Hafta 9:** `replay playback`, `rerun`, `to-test` ve `runs create
 --agent-file` ([Bölüm 20](20_replay.md)).
 
+**Hafta 10:** API bağlantıyı her istekte açmaz, havuzdan alır
+(`routes.connection()`); `replay worker --concurrency N`
+([Bölüm 21](21_performans.md)).
+
 ## Kendin yaz
 
 1. `replay runs cancel <id>` komutunu tasarla (yazma, sadece tasarla): hangi

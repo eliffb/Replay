@@ -62,6 +62,8 @@ Her birine 2–3 cümlelik cevap verebilmelisin:
 26. `run_id` neden metrik etiketi değil?
 27. Playback ile re-execution farkı nedir, hangisi ne zaman?
 28. Replay'in "aynı" olduğunu hangi koşulda iddia edebilirsin?
+29. En büyük darboğaz neydi, nasıl buldun, nasıl düzelttin?
+30. Kapalı ve açık yük modeli farkı nedir?
 
 ## D. Sistemi kır (deneyler)
 
@@ -96,7 +98,10 @@ Her birine 2–3 cümlelik cevap verebilmelisin:
 - Lease süresi worker saatiyle hesaplanıyor (NTP varsayımı).
 - `LlmRequested` tüm konuşmayı saklıyor: depolama adım sayısının karesiyle
   büyür.
-- API her istekte yeni bağlantı açıyor.
+- Bir worker process'i ~10 run/s'de CPU'ya takılıyor; her event 6-8
+  gidiş-dönüş.
+- Slotlu worker çökünce 8 run birden kesilir; her worker 16 bağlantı tutar.
+- Yük testi mock modelle, tek makinede; gerçek kapasiteyi söylemez.
 
 Bunların her biri için "neden şimdilik kabul ettik?" sorusunu cevaplayabiliyorsan,
 proje senindir.

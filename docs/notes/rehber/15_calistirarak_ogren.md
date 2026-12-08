@@ -506,6 +506,20 @@ Komutlar [week9_mimari.md](../week9_mimari.md) "Kendin dene" bölümünde.
 
 ---
 
+## Lab 18: Yük testi (Hafta 10)
+
+Komutlar [week10_mimari.md](../week10_mimari.md) "Kendin dene" bölümünde.
+Geliştirme verine dokunmaz; ayrı bir Compose projesi kullanır.
+
+| Deney | Bak | Anlaman gereken |
+|---|---|---|
+| 1 slot, 20 eşzamanlı run | ~2,5 run/s | worker bekliyor |
+| Aynısı 8 slot | birkaç kat hızlı | I/O beklerken başka run |
+| `open --rate 5`, 1 slot | p95 saniyeler | kuyruk büyüyor |
+| `--profile` çıktısı | sorgu süreleri | darboğaz veritabanı değil |
+
+---
+
 ## Lab sonunda kendini kontrol et
 
 Bunları **kendi cümlelerinle** söyleyebiliyor musun?

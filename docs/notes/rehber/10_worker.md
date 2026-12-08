@@ -153,10 +153,13 @@ while not should_stop():
   `threading.Event` çünkü sinyal handler'ı ana thread'de çalışır, değer her
   yerden okunabilir.
 - **worker_id:** `f"{hostname}-{pid}"`. Lease'te ve Redis consumer adında
-  görünür.
+  görünür. Birden çok slot varsa sonuna `-0`, `-1`... eklenir.
+- **Slotlar (Hafta 10):** `--concurrency` / `REPLAY_CONCURRENCY` (varsayılan
+  8) kadar `Worker`, `serve_all` ile yan yana çalışır; `--once` tek slottur
+  ([Bölüm 21](21_performans.md)).
 - **LLM seçimi:** `LLM_PROVIDER=gemini` → `GeminiClient`, değilse
   `MockClient(LLM_BASE_URL)`.
-- **Bağlantılar:** İkisi de `autocommit=True`.
+- **Bağlantılar:** Slot başına iki tane, hepsi `autocommit=True`.
 - `REPLAY_LEASE_SECONDS` (varsayılan 30).
 
 ## Kendin yaz

@@ -4,7 +4,7 @@ Bu rehber, projeyi **sen yazmışsın gibi** bilmen için. Haftalık notlar
 (`week*_kavramlar.md`, `week*_mimari.md`) "ne yaptık" sorusunu cevaplıyor. Bu
 rehber ise "sıfırdan yazsaydım hangi sırayla, neyi neden yazardım?" sorusunu.
 
-**Kapsam:** Hafta 9 sonu. Projeye eklenen her şeyle birlikte
+**Kapsam:** Hafta 10 sonu. Projeye eklenen her şeyle birlikte
 bu rehber de güncellenir: değişen dosyanın bölümü düzeltilir, yeni bir katman
 gelirse yeni numaralı bölüm açılır ve aşağıdaki tabloya eklenir.
 
@@ -45,8 +45,9 @@ anlatabilmek ve testlerinden birini bozup neden bozulduğunu söyleyebilmek.
 | 18 | [MCP adaptörü ve prompt injection](18_mcp_injection.md) | `tools/mcp.py`, `tools/untrusted.py`, `tests/security/` | 7 |
 | 19 | [Gözlemlenebilirlik](19_gozlemlenebilirlik.md) | `obs/`, `store/health.py`, `observability/` | 8 |
 | 20 | [Playback, re-execution, regresyon](20_replay.md) | `replay/`, `hashing.py` | 9 |
+| 21 | [Yük testi ve eşzamanlılık](21_performans.md) | `loadtests/`, slotlar, API havuzu | 10 |
 
-Yazılış sırasıyla okuyacaksan 16–20'yi 11'den sonra oku.
+Yazılış sırasıyla okuyacaksan 16–21'i 11'den sonra oku.
 
 ## Tek cümlede proje
 
