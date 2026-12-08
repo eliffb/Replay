@@ -30,6 +30,11 @@ this combination.
 An MCP server over stdio is a program we run. Adding one means trusting its
 code with everything our user account can do.
 
+## Telemetry
+Spans and metrics hold ids, names and numbers, no content (ADR-008). Grafana
+has no login and the collector no authentication: the `obs` ports are bound to
+this machine only, and must not be exposed.
+
 ## Test results
 Twenty injection scenarios with a model that obeys the hostile text:
 [README](../README.md#prompt-injection).

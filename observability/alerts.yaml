@@ -1,0 +1,41 @@
+# Examples. They show in Prometheus and in Grafana under Alerting; nothing is
+# sent anywhere. The thresholds are guesses to be tuned with real traffic.
+groups:
+  - name: replay
+    rules:
+      - alert: DeadRunsWaiting
+        expr: max(replay_dlq_depth) > 0
+        for: 5m
+        annotations:
+          summary: "Runs in the dead letter queue: replay dlq list"
+
+      - alert: OutboxStuck
+        expr: max(replay_outbox_lag_seconds) > 60
+        for: 1m
+        annotations:
+          summary: "Messages are not reaching Redis"
+
+      - alert: PublisherSilent
+        expr: absent(replay_outbox_lag_seconds)
+        for: 5m
+        annotations:
+          summary: "No numbers from the publisher: is it running?"
+
+      - alert: ApprovalWaitingLong
+        expr: max(replay_approvals_pending) > 0
+        for: 1h
+        annotations:
+          summary: "A person has not answered: replay approvals list"
+
+      - alert: WorkersKeepDying
+        expr: sum(increase(replay_lease_takeovers_total[10m])) > 3
+        annotations:
+          summary: "Runs are being taken over from dead or stuck workers"
+
+      - alert: ManyRunsFail
+        expr: |
+          sum(rate(replay_runs_finished_total{status!="succeeded"}[10m]))
+            / sum(rate(replay_runs_finished_total[10m])) > 0.2
+        for: 5m
+        annotations:
+          summary: "More than 20% of finished runs did not succeed"

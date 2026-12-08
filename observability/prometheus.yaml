@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+rule_files:
+  - alerts.yaml
+
+scrape_configs:
+  - job_name: replay
+    # Keep the job and instance labels of the process that made the metric.
+    honor_labels: true
+    static_configs:
+      - targets: ["otel-collector:8889"]

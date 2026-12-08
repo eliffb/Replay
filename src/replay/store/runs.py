@@ -37,6 +37,7 @@ from replay.events import (
     ToolResulted,
     parse_event,
 )
+from replay.obs import metrics, tracing
 from replay.state_machine import RunStatus
 from replay.store import approvals, dead_letters, leases, tool_executions
 from replay.store.events import RunNotFoundError, append_event
@@ -85,23 +86,48 @@ def create_run(
     run_input: dict[str, object],
     now: datetime,
 ) -> None:
+    # The root of the run's trace; every later span hangs below it.
+    with tracing.span("run.create", {"replay.run_id": str(run_id)}):
+        with conn.transaction():
+            conn.execute(
+                "INSERT INTO runs (id, status, agent_def, input, last_seq, "
+                "created_at, updated_at, traceparent) "
+                "VALUES (%s, %s, %s, %s, 0, %s, %s, %s)",
+                (
+                    run_id,
+                    RunStatus.PENDING.value,
+                    Jsonb(agent_def),
+                    Jsonb(run_input),
+                    now,
+                    now,
+                    tracing.current_traceparent(),
+                ),
+            )
+            append_event(
+                conn, run_id, RunCreated(run_id=str(run_id), input=run_input), now
+            )
+            enqueue_run(conn, run_id, now)
+
+
+def trace_context(conn: psycopg.Connection, run_id: UUID) -> str | None:
+    """The run's traceparent. None only while telemetry is off."""
+    row = conn.execute(
+        "SELECT traceparent FROM runs WHERE id = %s", (run_id,)
+    ).fetchone()
+    if row is not None and row[0] is not None:
+        return str(row[0])
+    # Created by a process without telemetry: the trace starts here.
+    with tracing.span("run.adopt", {"replay.run_id": str(run_id)}):
+        created = tracing.current_traceparent()
+    if created is None:
+        return None
     with conn.transaction():
-        conn.execute(
-            "INSERT INTO runs (id, status, agent_def, input, last_seq, "
-            "created_at, updated_at) VALUES (%s, %s, %s, %s, 0, %s, %s)",
-            (
-                run_id,
-                RunStatus.PENDING.value,
-                Jsonb(agent_def),
-                Jsonb(run_input),
-                now,
-                now,
-            ),
-        )
-        append_event(
-            conn, run_id, RunCreated(run_id=str(run_id), input=run_input), now
-        )
-        enqueue_run(conn, run_id, now)
+        row = conn.execute(
+            "UPDATE runs SET traceparent = coalesce(traceparent, %s) "
+            "WHERE id = %s RETURNING traceparent",
+            (created, run_id),
+        ).fetchone()
+    return str(row[0]) if row else None
 
 
 def get_run(conn: psycopg.Connection, run_id: UUID | str) -> RunRow:
@@ -175,10 +201,12 @@ def record_event(
         if fencing_token is not None:
             leases.check(conn, run_id, fencing_token, now)
         seq = append_event(conn, run_id, event, now)
-        conn.execute(
-            "UPDATE runs SET status = %s, retry_at = %s WHERE id = %s",
+        updated = conn.execute(
+            "UPDATE runs SET status = %s, retry_at = %s WHERE id = %s "
+            "RETURNING created_at",
             (state.status.value, state.retry_at, run_id),
-        )
+        ).fetchone()
+        assert updated is not None
         if isinstance(event, StepStarted):
             conn.execute(
                 "INSERT INTO steps (run_id, step_no, status, attempts) "
@@ -257,6 +285,7 @@ def record_event(
                 "VALUES (%s, %s, %s, %s)",
                 (run_id, seq, STATE_VERSION, Jsonb(state.model_dump(mode="json"))),
             )
+    metrics.observe_event(event, (now - updated[0]).total_seconds())
     return seq
 
 
@@ -364,6 +393,7 @@ def bury_broken_run(
             (RunStatus.DEAD.value, now, run_id),
         )
         dead_letters.add(conn, run_id, "BrokenHistory", reason, now)
+    metrics.runs_finished.add(1, {"status": "dead"})
 
 
 def requeue(conn: psycopg.Connection, run_id: UUID, now: datetime) -> None:
@@ -410,7 +440,8 @@ def decide_approval(
     with conn.transaction():
         # The lock lets only one of two simultaneous answers through.
         row = conn.execute(
-            "SELECT status FROM runs WHERE id = %s FOR UPDATE", (run_id,)
+            "SELECT status, traceparent FROM runs WHERE id = %s FOR UPDATE",
+            (run_id,),
         ).fetchone()
         if row is None:
             raise RunNotFoundError(str(run_id))
@@ -434,7 +465,12 @@ def decide_approval(
             state = apply(load_state(conn, run_id), event)
         except (InvalidEventError, ValidationError) as exc:
             raise ApprovalError(str(exc)) from exc
-        record_event(conn, run_id, event, state, now)
+        attributes: tracing.Attributes = {
+            "replay.run_id": str(run_id),
+            "replay.approval.decision": decision,
+        }
+        with tracing.span("approval.decided", attributes, traceparent=row[1]):
+            record_event(conn, run_id, event, state, now)
 
 
 def expire_approvals(conn: psycopg.Connection, now: datetime) -> list[UUID]:

@@ -26,6 +26,8 @@ class Lease:
     run_id: UUID
     worker_id: str
     token: int
+    # The previous holder, if it never gave the run back (died or stalled).
+    taken_over_from: str | None = None
 
 
 def acquire(
@@ -48,9 +50,13 @@ def acquire(
                 ON CONFLICT (run_id) DO UPDATE
                     SET worker_id = EXCLUDED.worker_id,
                         fencing_token = leases.fencing_token + 1,
-                        expires_at = EXCLUDED.expires_at
+                        expires_at = EXCLUDED.expires_at,
+                        released = false,
+                        taken_over_from = CASE
+                            WHEN leases.released THEN NULL
+                            ELSE leases.worker_id END
                     WHERE leases.expires_at <= %(now)s
-                RETURNING fencing_token
+                RETURNING fencing_token, taken_over_from
                 """,
                 {
                     "run_id": run_id,
@@ -63,7 +69,9 @@ def acquire(
         raise RunNotFoundError(str(run_id)) from None
     if row is None:
         return None
-    return Lease(run_id=run_id, worker_id=worker_id, token=row[0])
+    return Lease(
+        run_id=run_id, worker_id=worker_id, token=row[0], taken_over_from=row[1]
+    )
 
 
 def renew(
@@ -84,7 +92,7 @@ def release(conn: psycopg.Connection, lease: Lease, now: datetime) -> None:
     """Let another worker take the run at once. The token stays, so it keeps growing."""
     with conn.transaction():
         conn.execute(
-            "UPDATE leases SET expires_at = %s "
+            "UPDATE leases SET expires_at = %s, released = true "
             "WHERE run_id = %s AND fencing_token = %s AND expires_at > %s",
             (now, lease.run_id, lease.token, now),
         )

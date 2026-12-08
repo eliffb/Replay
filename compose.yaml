@@ -43,5 +43,54 @@ services:
       timeout: 3s
       retries: 5
 
+  # Traces and metrics (week 8). Ports are open to this machine only.
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.115.1
+    container_name: replay-otel-collector
+    profiles:
+      - obs
+    command: ["--config=/etc/otel-collector.yaml"]
+    volumes:
+      - ./observability/otel-collector.yaml:/etc/otel-collector.yaml:ro
+    ports:
+      - "127.0.0.1:4318:4318"
+
+  tempo:
+    image: grafana/tempo:2.6.1
+    container_name: replay-tempo
+    profiles:
+      - obs
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./observability/tempo.yaml:/etc/tempo.yaml:ro
+    ports:
+      - "127.0.0.1:3200:3200"
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    container_name: replay-prometheus
+    profiles:
+      - obs
+    volumes:
+      - ./observability/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - ./observability/alerts.yaml:/etc/prometheus/alerts.yaml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: replay-grafana
+    profiles:
+      - obs
+    environment:
+      # No login on a local machine; never expose this port.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Editor
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+
 volumes:
   postgres_data:

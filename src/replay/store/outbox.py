@@ -13,6 +13,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from replay.faults import crash_point
+from replay.obs import tracing
 
 RUNS_TOPIC = "runs"
 
@@ -26,11 +27,14 @@ def enqueue_run(
     """Queue "run_id needs work". Call inside the caller's transaction.
 
     With `available_at` the message is not sent before that time (a retry).
+    The run's traceparent travels with it, if it has one.
     """
     conn.execute(
         "INSERT INTO outbox (topic, payload, created_at, available_at) "
-        "VALUES (%s, %s, %s, %s)",
-        (RUNS_TOPIC, Jsonb({"run_id": str(run_id)}), now, available_at),
+        "VALUES (%s, %s || coalesce("
+        "(SELECT jsonb_build_object('traceparent', traceparent) FROM runs "
+        "WHERE id = %s AND traceparent IS NOT NULL), '{}'::jsonb), %s, %s)",
+        (RUNS_TOPIC, Jsonb({"run_id": str(run_id)}), run_id, now, available_at),
     )
 
 
@@ -49,14 +53,20 @@ def publish_batch(
     """
     with conn.transaction():
         rows = conn.execute(
-            "SELECT id, payload FROM outbox WHERE published_at IS NULL "
+            "SELECT id, payload, coalesce(available_at, created_at) "
+            "FROM outbox WHERE published_at IS NULL "
             "AND (available_at IS NULL OR available_at <= %s) "
             "ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED",
             (now, limit),
         ).fetchall()
         if not rows:
             return 0
-        send([{"run_id": str(row[1]["run_id"])} for row in rows])
+        messages = [
+            ({key: str(value) for key, value in row[1].items()}, row[2])
+            for row in rows
+        ]
+        with tracing.publishing(messages, now) as outgoing:
+            send(outgoing)
         crash_point("after:XADD")
         conn.execute(
             "UPDATE outbox SET published_at = %s WHERE id = ANY(%s)",

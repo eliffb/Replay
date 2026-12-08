@@ -13,6 +13,7 @@ from replay.events import ApprovalChoice
 from replay.idgen import SystemIdGen
 from replay.logging import setup_logging
 from replay.migrate import MigrationError, apply_migrations
+from replay.obs.setup import setup_telemetry
 from replay.queue.publisher import run_publisher
 from replay.settings import database_url
 from replay.store import approvals, dead_letters, tool_executions
@@ -113,6 +114,7 @@ def create(
     except ValueError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from None
+    setup_telemetry("replay-cli")
     with _connect() as conn:
         create_run(
             conn,
@@ -228,6 +230,7 @@ def approvals_list(limit: int = typer.Option(50, min=1)) -> None:
 
 
 def _answer(run_id: UUID, decision: ApprovalChoice, by: str, comment: str) -> None:
+    setup_telemetry("replay-cli")
     try:
         with _connect() as conn:
             waiting = approvals.pending(conn, run_id)

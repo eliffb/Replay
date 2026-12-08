@@ -24,6 +24,7 @@ from replay.core.fold import InvalidEventError, RunState, apply
 from replay.events import EventBase, RunFailed
 from replay.faults import crash_point
 from replay.llm.client import LLMClient
+from replay.obs import metrics, tracing
 from replay.queue import streams
 from replay.retry import RetryPolicy
 from replay.state_machine import RunStatus
@@ -40,6 +41,7 @@ from replay.store.runs import (
     load_state,
     record_event,
     start_run,
+    trace_context,
 )
 from replay.tools.claims import Claim, ToolIntent
 from replay.tools.registry import ToolRegistry
@@ -149,10 +151,16 @@ class Worker:
     # One run ---------------------------------------------------------------
 
     async def work_on(
-        self, run_id: UUID, should_stop: StopCheck = lambda: False
+        self,
+        run_id: UUID,
+        should_stop: StopCheck = lambda: False,
+        traceparent: str | None = None,
     ) -> Outcome:
         """Lease the run, drive it, release it. Safe to call for any run id,
-        any number of times, from any number of workers."""
+        any number of times, from any number of workers.
+
+        `traceparent` is the one the queue message carried, if any.
+        """
         try:
             lease = await asyncio.to_thread(
                 acquire,
@@ -170,8 +178,24 @@ class Worker:
         lost = asyncio.Event()
         heartbeat = asyncio.create_task(self._heartbeat(lease, lost))
         try:
-            return await self._run_leased(lease, lambda: should_stop() or lost.is_set())
+            traceparent = tracing.join(
+                await asyncio.to_thread(trace_context, self._lease_conn, run_id),
+                traceparent,
+            )
+            attributes: tracing.Attributes = {
+                "replay.run_id": str(run_id),
+                "replay.worker_id": self._worker_id,
+                "replay.fencing_token": lease.token,
+            }
+            with tracing.span("run.work", attributes, traceparent) as span:
+                self._announce(lease)
+                outcome = await self._run_leased(
+                    lease, lambda: should_stop() or lost.is_set()
+                )
+                span.set_attribute("replay.outcome", outcome.value)
+                return outcome
         except LeaseLostError:
+            metrics.lease_lost.add(1)
             logger.warning("Lost the lease on run %s; another worker owns it", run_id)
             return Outcome.LOST
         finally:
@@ -184,6 +208,23 @@ class Worker:
                 )
             except psycopg.Error:
                 logger.warning("Could not release run %s; it will expire", run_id)
+
+    def _announce(self, lease: Lease) -> None:
+        """A span that ends at once: it is sent even if we die later."""
+        attributes: tracing.Attributes = {
+            "replay.worker_id": self._worker_id,
+            "replay.fencing_token": lease.token,
+        }
+        name = "lease.acquire"
+        if lease.taken_over_from is not None:
+            name = "lease.takeover"
+            attributes["replay.previous_worker_id"] = lease.taken_over_from
+            metrics.lease_takeovers.add(1)
+            logger.warning(
+                "Taking over run %s from %s", lease.run_id, lease.taken_over_from
+            )
+        with tracing.span(name, attributes):
+            pass
 
     async def _heartbeat(self, lease: Lease, lost: asyncio.Event) -> None:
         """Extend the lease while we work. It only runs if the event loop is
@@ -352,7 +393,9 @@ class Worker:
             logger.warning("Dropping unreadable message %s", message.id)
             outcome = Outcome.MISSING
         else:
-            outcome = await self.work_on(message.run_id, should_stop)
+            outcome = await self.work_on(
+                message.run_id, should_stop, message.traceparent
+            )
         if outcome is Outcome.STOPPED:
             return  # Leave it pending: another worker picks it up.
         try:

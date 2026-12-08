@@ -40,6 +40,7 @@ from replay.events import (
 from replay.llm.client import LLMClient
 from replay.llm.errors import LLMError
 from replay.llm.types import LLMRequest, Message, ToolCall
+from replay.obs import tracing
 from replay.retry import RetryPolicy
 from replay.state_machine import RunStatus
 from replay.tools.claims import Claim, ToolIntent
@@ -119,12 +120,17 @@ async def drive(
     (`state.retry_at`) or when a human must decide (`waiting_approval`).
     """
     policy = retry or RetryPolicy()
+    steps = tracing.StepTrace()
 
     async def emit(event: EventBase) -> None:
         nonlocal state
         new_state = apply(state, event)  # rejects impossible events first
         await sink.append(event, new_state)  # write first...
         state = new_state  # ...then move on
+        if isinstance(event, StepStarted):
+            steps.open(event.step_no)
+        elif isinstance(event, StepCompleted):
+            steps.close("completed")
 
     async def fail(error_class: str, message: str) -> None:
         await emit(
@@ -295,7 +301,9 @@ async def drive(
                     return False
             await sink.claim_tool(intent, rerun=True)
 
-        result = await _run_tool(tools, call, context, config.tool_timeout)
+        with tracing.tool_call(call.name, call.id) as traced:
+            result = await _run_tool(tools, call, context, config.tool_timeout)
+            traced.outcome = result.kind
         if result.kind == "retry":
             await retry_later("tool", "RetryableToolError", result.content)
             return True
@@ -310,103 +318,122 @@ async def drive(
         await record_result(call, result.content, result.kind != "ok")
         return False
 
-    while state.status is RunStatus.RUNNING and not should_stop():
-        run_id, step_no, response = state.run_id, state.step_no, state.response
+    if state.status is RunStatus.RUNNING and state.step_open:
+        steps.open(state.step_no, resumed=True)
+    try:
+        while state.status is RunStatus.RUNNING and not should_stop():
+            run_id, step_no, response = state.run_id, state.step_no, state.response
 
-        if not state.step_open:
-            if response is not None and response.stop_reason == "end_turn":
+            if not state.step_open:
+                if response is not None and response.stop_reason == "end_turn":
+                    await emit(
+                        RunSucceeded(run_id=run_id, output=response.content or "")
+                    )
+                elif step_no >= config.max_steps:
+                    await fail(
+                        "MaxStepsExceeded",
+                        f"No final answer after {config.max_steps} steps",
+                    )
+                else:
+                    await emit(StepStarted(run_id=run_id, step_no=step_no + 1))
+
+            elif response is None:
+                request = state.request
+                if request is None:
+                    # The model only hears about tools it may use.
+                    offered = [
+                        spec
+                        for spec in tools.specs()
+                        if judge(spec.name)[1].decision is not Decision.DENY
+                    ]
+                    request = LLMRequest(
+                        model=config.model,
+                        system=_system_prompt(config.system, bool(offered)),
+                        max_tokens=config.max_tokens,
+                        messages=[_as_sent(message) for message in state.messages],
+                        tools=offered,
+                    )
+                    await emit(
+                        LlmRequested(
+                            run_id=run_id,
+                            step_no=step_no,
+                            request=request.model_dump(mode="json"),
+                        )
+                    )
+                # After a crash or a retry the recorded request is sent unchanged.
+                try:
+                    with tracing.llm_call(request.model) as traced:
+                        answer = await llm.complete(request)
+                        traced.responded(answer)
+                except LLMError as exc:
+                    if not exc.retryable:
+                        await fail(type(exc).__name__, str(exc))
+                        continue
+                    await retry_later(
+                        "llm",
+                        type(exc).__name__,
+                        str(exc),
+                        getattr(exc, "retry_after", None),
+                    )
+                    break
                 await emit(
-                    RunSucceeded(run_id=run_id, output=response.content or "")
+                    LlmResponded(
+                        run_id=run_id,
+                        step_no=step_no,
+                        response=answer.model_dump(mode="json"),
+                    )
                 )
-            elif step_no >= config.max_steps:
+
+            elif response.stop_reason == "max_tokens":
                 await fail(
-                    "MaxStepsExceeded",
-                    f"No final answer after {config.max_steps} steps",
+                    "ResponseTruncated", "The model hit the per-call token limit"
                 )
+
+            elif not state.pending_calls:
+                await emit(StepCompleted(run_id=run_id, step_no=step_no))
+
+            # Check the budget before running tools: no more LLM calls will follow,
+            # so their side effects would be useless.
+            elif (
+                not state.requested_calls
+                and state.total_tokens >= config.max_total_tokens
+            ):
+                await fail(
+                    "TokenBudgetExceeded",
+                    f"Used {state.total_tokens} of {config.max_total_tokens} tokens",
+                )
+
             else:
-                await emit(StepStarted(run_id=run_id, step_no=step_no + 1))
-
-        elif response is None:
-            request = state.request
-            if request is None:
-                # The model only hears about tools it may use.
-                offered = [
-                    spec
-                    for spec in tools.specs()
-                    if judge(spec.name)[1].decision is not Decision.DENY
-                ]
-                request = LLMRequest(
-                    model=config.model,
-                    system=_system_prompt(config.system, bool(offered)),
-                    max_tokens=config.max_tokens,
-                    messages=[_as_sent(message) for message in state.messages],
-                    tools=offered,
-                )
-                await emit(
-                    LlmRequested(
-                        run_id=run_id,
-                        step_no=step_no,
-                        request=request.model_dump(mode="json"),
+                # One at a time, in the order the model asked (replay needs it).
+                call = state.pending_calls[0]
+                if call.id not in state.requested_calls:
+                    tool = _find_tool(tools, call.name)
+                    await emit(
+                        ToolRequested(
+                            run_id=run_id,
+                            step_no=step_no,
+                            tool_name=call.name,
+                            tool_call_id=call.id,
+                            arguments=_redacted(call.arguments),
+                            tool_version=tool.schema_version if tool else "",
+                        )
                     )
-                )
-            # After a crash or a retry the recorded request is sent unchanged.
-            try:
-                answer = await llm.complete(request)
-            except LLMError as exc:
-                if not exc.retryable:
-                    await fail(type(exc).__name__, str(exc))
-                    continue
-                await retry_later(
-                    "llm",
-                    type(exc).__name__,
-                    str(exc),
-                    getattr(exc, "retry_after", None),
-                )
-                break
-            await emit(
-                LlmResponded(
-                    run_id=run_id,
-                    step_no=step_no,
-                    response=answer.model_dump(mode="json"),
-                )
-            )
-
-        elif response.stop_reason == "max_tokens":
-            await fail("ResponseTruncated", "The model hit the per-call token limit")
-
-        elif not state.pending_calls:
-            await emit(StepCompleted(run_id=run_id, step_no=step_no))
-
-        # Check the budget before running tools: no more LLM calls will follow,
-        # so their side effects would be useless.
-        elif (
-            not state.requested_calls
-            and state.total_tokens >= config.max_total_tokens
-        ):
-            await fail(
-                "TokenBudgetExceeded",
-                f"Used {state.total_tokens} of {config.max_total_tokens} tokens",
-            )
-
-        else:
-            # One at a time, in the order the model asked (replay needs it).
-            call = state.pending_calls[0]
-            if call.id not in state.requested_calls:
-                tool = _find_tool(tools, call.name)
-                await emit(
-                    ToolRequested(
-                        run_id=run_id,
-                        step_no=step_no,
-                        tool_name=call.name,
-                        tool_call_id=call.id,
-                        arguments=_redacted(call.arguments),
-                        tool_version=tool.schema_version if tool else "",
-                    )
-                )
-            if await handle_call(call):
-                break
+                if await handle_call(call):
+                    break
+    except BaseException:
+        steps.close("error")
+        raise
+    finally:
+        steps.close(_step_outcome(state))
 
     return state
+
+
+def _step_outcome(state: RunState) -> str:
+    """Why work on an unfinished step stopped."""
+    if state.status is not RunStatus.RUNNING:
+        return state.status.value
+    return "retry" if state.retry_at is not None else "interrupted"
 
 
 def _find_tool(tools: ToolRegistry, name: str) -> Tool | None:

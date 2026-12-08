@@ -26,6 +26,8 @@ from replay.llm.gemini import GeminiClient
 from replay.llm.mock import MockClient
 from replay.llm.ratelimit import RateLimitedClient, TokenBucket
 from replay.logging import setup_logging
+from replay.obs import metrics
+from replay.obs.setup import setup_telemetry
 from replay.settings import database_url, env, redis_url
 from replay.tools.builtin import default_registry
 from replay.tools.mcp import load_config, register_mcp_tools
@@ -51,6 +53,9 @@ def install_stop_handlers() -> threading.Event:
 
 async def run_worker(once: bool = False) -> None:
     stop = install_stop_handlers()
+    setup_telemetry("replay-worker")
+    metrics.prices()  # a broken price file should stop the start, not a run
+    metrics.start_from_zero()
     provider = env("LLM_PROVIDER", "mock")
     base_url = (
         "" if provider == "gemini" else env("LLM_BASE_URL", "http://localhost:8001")

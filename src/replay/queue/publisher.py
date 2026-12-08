@@ -18,8 +18,11 @@ from redis.exceptions import RedisError
 
 from replay.clock import Clock, SystemClock
 from replay.logging import setup_logging
+from replay.obs import metrics
+from replay.obs.setup import setup_telemetry
 from replay.queue.streams import xadd_all
 from replay.settings import database_url, redis_url
+from replay.store import health
 from replay.store.outbox import publish_batch, sweep_orphans
 from replay.store.runs import expire_approvals
 
@@ -54,6 +57,16 @@ class Publisher:
             logger.warning("Run %s has no owner; announcing it again", run_id)
         return len(run_ids)
 
+    def sample_health(self) -> None:
+        """Set the gauges that describe the whole system."""
+        now = health.read(self._conn, self._clock.now())
+        metrics.outbox_pending.set(now.outbox_pending)
+        metrics.outbox_lag.set(now.outbox_lag_seconds)
+        metrics.dlq_depth.set(now.dlq_depth)
+        metrics.approvals_pending.set(now.approvals_pending)
+        for status, count in now.runs.items():
+            metrics.runs_current.set(count, {"status": status})
+
     def drain(self) -> int:
         """Publish until the outbox is empty."""
         total = 0
@@ -66,10 +79,15 @@ class Publisher:
         should_stop: Callable[[], bool],
         poll_seconds: float = 0.2,
         sweep_seconds: float = 15.0,
+        sample_seconds: float = 5.0,
     ) -> None:
-        next_sweep = 0.0
+        next_sweep = next_sample = 0.0
         delay = poll_seconds
         while not should_stop():
+            # Postgres only, so the numbers keep coming while Redis is down.
+            if time.monotonic() >= next_sample:
+                self.sample_health()
+                next_sample = time.monotonic() + sample_seconds
             try:
                 if time.monotonic() >= next_sweep:
                     self.sweep_once()
@@ -89,6 +107,7 @@ def run_publisher(once: bool = False) -> None:
     from replay.worker.main import install_stop_handlers
 
     stop = install_stop_handlers()
+    setup_telemetry("replay-publisher")
     redis = Redis.from_url(redis_url())
     try:
         with psycopg.connect(database_url(), autocommit=True) as conn:
@@ -96,6 +115,7 @@ def run_publisher(once: bool = False) -> None:
             if once:
                 publisher.sweep_once()
                 logger.info("Published %d messages", publisher.drain())
+                publisher.sample_health()
                 return
             logger.info("Publisher started")
             publisher.serve(stop.is_set)

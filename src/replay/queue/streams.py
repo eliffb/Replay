@@ -2,7 +2,7 @@
 
 A message only says "run X may need work". It carries no state: the worker
 reads everything from Postgres, so a lost, late or repeated message is
-harmless.
+harmless. Its optional `traceparent` is for telemetry only.
 """
 
 from collections.abc import Sequence
@@ -24,6 +24,7 @@ MAX_LEN = 100_000
 class Message:
     id: str
     run_id: UUID | None  # None: the message is unreadable
+    traceparent: str | None = None
 
 
 def xadd_all(redis: Redis, messages: Sequence[dict[str, str]]) -> None:
@@ -50,7 +51,15 @@ def _parse(raw: Sequence[tuple[object, dict[object, object]]]) -> list[Message]:
             run_id = UUID(_text(fields.get(b"run_id") or fields.get("run_id")))
         except (TypeError, ValueError):
             run_id = None
-        messages.append(Message(id=_text(message_id), run_id=run_id))
+        try:
+            traceparent = _text(
+                fields.get(b"traceparent") or fields.get("traceparent")
+            )
+        except (TypeError, ValueError):
+            traceparent = None
+        messages.append(
+            Message(id=_text(message_id), run_id=run_id, traceparent=traceparent)
+        )
     return messages
 
 

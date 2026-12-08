@@ -112,6 +112,23 @@ does what the text says. The table shows what the engine lets it do
 There is no complete defence. An agent that holds a tool able to send data out
 can be made to send data out; give agents as few such tools as possible.
 
+## Observability
+
+One run is one trace, across workers, retries, approvals and takeovers. Start
+the collector, Tempo, Prometheus and Grafana, and point the processes at them:
+
+```bash
+docker compose --profile obs up -d
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+export REPLAY_PRICES=examples/prices.yaml   # made-up prices for the estimate
+```
+
+Grafana is at http://localhost:3000 (dashboard "Replay": rate, errors,
+duration, step p95, estimated cost, outbox and recovery health). In Explore,
+`{name="lease.takeover"}` finds runs taken over from a dead worker. Spans and
+metrics carry no prompts, arguments or results. See
+[ADR-008](docs/adr/008-observability.md).
+
 ## Kill test
 
 `uv run pytest -m chaos -s` kills real worker processes 100 times at random
