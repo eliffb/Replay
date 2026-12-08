@@ -394,7 +394,7 @@ bile event log'u değiştiremiyor.
 
 ## Lab 11: HTTP API
 
-API `config.py` kullanıyor ve bu dosya `.env` istiyor:
+Ayarların hepsinin varsayılanı var; `.env` istersen:
 
 ```powershell
 Copy-Item .env.example .env       # .env yoksa
@@ -517,6 +517,19 @@ Geliştirme verine dokunmaz; ayrı bir Compose projesi kullanır.
 | Aynısı 8 slot | birkaç kat hızlı | I/O beklerken başka run |
 | `open --rate 5`, 1 slot | p95 saniyeler | kuyruk büyüyor |
 | `--profile` çıktısı | sorgu süreleri | darboğaz veritabanı değil |
+
+---
+
+## Lab 19: Chaos, SDK, panel (Hafta 11)
+
+Komutlar [week11_mimari.md](../week11_mimari.md) içinde.
+
+| Deney | Bak | Anlaman gereken |
+|---|---|---|
+| `chaos/run.py --only worker` | pencerede kaç çağrı | tehlikeli an denendi |
+| `--keep` sonra `/panel` | bekleyen e-posta run'ı | sormak > tekrar göndermek |
+| Örnek agent | #4 için soru | yazan tool insana sorar |
+| Panelde iki run karşılaştır | `-` / `+` | davranış farkı |
 
 ---
 

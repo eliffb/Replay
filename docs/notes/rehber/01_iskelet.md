@@ -65,8 +65,8 @@ injection). Bu projede `now` hep parametre olarak iner:
 
 | Dosya | Davranış | Kim kullanıyor? |
 |---|---|---|
-| `config.py` (Hafta 0) | `os.environ["DATABASE_URL"]`: yoksa **import anında** çöker | FastAPI (`main.py`, `routes.py`) |
-| `settings.py` (Hafta 3) | `env(name, default)`: yoksa geliştirme varsayılanı | Worker, CLI, publisher |
+| `config.py` (Hafta 0) | Sabitler, **import anında** okunur (Hafta 11'den beri varsayılanlı) | `main.py` (uygulama adı), `migrate.py` |
+| `settings.py` (Hafta 3) | `env(name, default)`: yoksa geliştirme varsayılanı | Worker, CLI, publisher, API |
 
 `settings.py` fonksiyon olarak yazıldı (`database_url()`), sabit değil. Neden?
 Testler process başladıktan sonra ortam değişkenini değiştirip worker'ı
@@ -117,6 +117,7 @@ başarısız ol (biri bağımlılık ekleyip kilidi güncellemeyi unutmasın).
 
 1. Neden `datetime.now()` yasak? Yasak olmasaydı hangi test yazılamazdı?
 2. `config.py` ile `settings.py` farkı ne? Worker neden `config.py` kullanmıyor?
+   (API de artık `database_url()` okuyor; neden?)
 3. `setup_logging()` neden kütüphane koduna konmaz?
 4. `uv sync --locked` neyi yakalar?
 
@@ -126,10 +127,9 @@ başarısız ol (biri bağımlılık ekleyip kilidi güncellemeyi unutmasın).
    dolmasını veya sweeper'ın "60 sn dokunulmamış" kuralını test etmek için
    gerçekten beklemek gerekirdi. I3 zombi testi `FakeClock.advance` ile
    yazılıyor.
-2. `config.py` import anında ortam değişkenini zorunlu okur. `settings.py`
-   varsayılan verir ve her çağrıda yeniden okur. Worker'ı testler farklı
-   `DATABASE_URL` ile başlatıyor, ve geliştirmede `.env` olmadan da
-   çalışmalı.
+2. `config.py` değerleri import anında bir kez okur. `settings.py` her çağrıda
+   yeniden okur. Testler (worker, API, SDK) farklı `DATABASE_URL` ile
+   çalışıyor; sabit okunsaydı ilk import'taki değer kalırdı.
 3. Loglamanın nasıl yapılacağına uygulama karar verir. Kütüphane global
    logger'ı değiştirirse uygulamanın ayarını ezer.
 4. `pyproject.toml` değişmiş ama `uv.lock` güncellenmemişse CI durur. Her

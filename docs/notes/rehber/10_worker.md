@@ -127,6 +127,7 @@ def crash_point(name):
 commit hiçbiri çalışmaz. Tam `kill -9` gibi. 137 = 128 + 9 (SIGKILL'in
 geleneksel çıkış kodu). Çökme testleri bu adlarla worker'ı tam istenen yerde
 öldürür: `before:ToolResulted` = tool çalıştı ama sonucu yazılmadı.
+`slow_point` (Hafta 11) aynı yerde öldürmeden bekletir; chaos testi kullanır.
 
 ## 7. İki çalışma modu
 
@@ -160,7 +161,8 @@ while not should_stop():
 - **LLM seçimi:** `LLM_PROVIDER=gemini` → `GeminiClient`, değilse
   `MockClient(LLM_BASE_URL)`.
 - **Bağlantılar:** Slot başına iki tane, hepsi `autocommit=True`.
-- `REPLAY_LEASE_SECONDS` (varsayılan 30).
+- `REPLAY_LEASE_SECONDS` (varsayılan 30), `REPLAY_CLAIM_IDLE_SECONDS`
+  (varsayılan 60, Hafta 11).
 
 ## Kendin yaz
 

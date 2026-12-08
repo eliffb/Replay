@@ -1,7 +1,7 @@
 # Rehber 12: Dış kapılar, API ve CLI
 
-Sistemin içine iki yoldan girilir. İkisi de aynı `store` fonksiyonlarını
-çağırır; iş mantığı onlarda değil.
+Sistemin içine API'den girilir. CLI da (Hafta 11'den beri) SDK üzerinden aynı
+API'yi kullanır; iş mantığı ikisinde de değil, `store` fonksiyonlarında.
 
 ## 1. HTTP API: `main.py` ve `routes.py`
 
@@ -10,6 +10,9 @@ GET  /healthz                 {"status": "ok"}
 POST /runs                    201 {"id", "status": "pending"}
 GET  /runs/{run_id}           run satırı, yoksa 404
 GET  /runs/{run_id}/events    event listesi; run yoksa 404
+GET  /runs, /runs/{id}/state, /approvals, /dlq        (Hafta 11)
+POST /runs/{id}/requeue                               (Hafta 11)
+GET  /panel ...               web paneli (Bölüm 22)
 ```
 
 Çalıştırma: `uv run uvicorn replay.main:app --reload`, belgeler
@@ -47,12 +50,11 @@ kullan.
 
 ### Bilinen sadelikler (bilinçli)
 
-- Her istek yeni bir bağlantı açıyor (bağlantı havuzu yok, Hafta 10 civarı).
+- Bağlantılar havuzdan gelir (Hafta 10).
 - Senkron `def` endpoint'ler: FastAPI bunları thread havuzunda çalıştırır,
   event loop bloklanmaz.
-- `GET` endpoint'leri `runs` tablosuna doğrudan SQL yazıyor; CLI ise
-  `store.runs` fonksiyonlarını kullanıyor. Birleştirilebilir.
-- `config.py` import anında `DATABASE_URL` ister.
+- İlk iki `GET` endpoint'i hâlâ doğrudan SQL yazıyor; yeniler `store`
+  fonksiyonlarını kullanıyor. Birleştirilebilir.
 - 500'de iç hata mesajı istemciye verilmez (`detail="Could not create run"`),
   sebep `from exc` ile zincirde kalır.
 
@@ -79,8 +81,8 @@ Alt gruplar `app.add_typer(runs_app, name="runs")` ile.
 
 Dikkat edilecekler:
 
-- `runs show` durumu `runs.status`'tan değil `load_state` ile event'lerden
-  okur. Gerçeğin kaynağını gösterir.
+- `runs show` durumu `runs.status`'tan değil `GET /runs/{id}/state` ile,
+  yani event'lerden okur. Gerçeğin kaynağını gösterir.
 - `events` çıktısında `request` alanı gizlenir (`exclude`), çünkü her
   `LlmRequested` tüm konuşmayı içerir ve ekranı doldurur.
 - Hatalar kullanıcıya traceback olarak değil, `err=True` ile stderr'e kısa
@@ -99,6 +101,9 @@ başlarken `setup_telemetry` çağırır; endpoint ayarlı değilse hiçbir şey
 **Hafta 10:** API bağlantıyı her istekte açmaz, havuzdan alır
 (`routes.connection()`); `replay worker --concurrency N`
 ([Bölüm 21](21_performans.md)).
+
+**Hafta 11:** `REPLAY_API_URL` verilirse CLI o API'ye gider; yoksa API'yi kendi
+process'inde çalıştırır ([Bölüm 22](22_chaos_sdk_panel.md)).
 
 ## Kendin yaz
 

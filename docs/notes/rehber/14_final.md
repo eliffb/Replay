@@ -64,6 +64,8 @@ Her birine 2–3 cümlelik cevap verebilmelisin:
 28. Replay'in "aynı" olduğunu hangi koşulda iddia edebilirsin?
 29. En büyük darboğaz neydi, nasıl buldun, nasıl düzelttin?
 30. Kapalı ve açık yük modeli farkı nedir?
+31. Chaos testinin hiçbir şey kanıtlamadığı bir yeşil sonuç nasıl olur?
+32. SDK neden veritabanına değil API'ye konuşuyor?
 
 ## D. Sistemi kır (deneyler)
 
@@ -102,6 +104,10 @@ Her birine 2–3 cümlelik cevap verebilmelisin:
   gidiş-dönüş.
 - Slotlu worker çökünce 8 run birden kesilir; her worker 16 bağlantı tutar.
 - Yük testi mock modelle, tek makinede; gerçek kapasiteyi söylemez.
+- Worker/publisher veritabanını kaybedince durur; supervisor gerekir.
+- Chaos testi tek makinede: ağ bölünmesi, disk dolması, saat kayması
+  denenmiyor.
+- Panel ve API kimliksiz; SDK senkron.
 
 Bunların her biri için "neden şimdilik kabul ettik?" sorusunu cevaplayabiliyorsan,
 proje senindir.
