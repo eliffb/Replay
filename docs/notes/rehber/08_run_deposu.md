@@ -113,6 +113,10 @@ bölündü: **bul** (`find_runnable`) ve lease aldıktan sonra **başlat**
 | Worker Postgres'i saniyede bir yokluyor | Redis mesajı geliyor |
 | Eski worker'ın yazısını engelleyen yok | Her yazma fencing token kontrolünden geçer |
 
+**Hafta 8:** `create_run` trace'in kökünü `runs.traceparent`'a yazar;
+`trace_context` boşsa doldurur; `record_event` commit'ten sonra metrikleri
+sayar ([Bölüm 19](19_gozlemlenebilirlik.md)).
+
 ## Kendin yaz
 
 1. `record_event`'i ezberden yaz. Kontrol listesi: transaction, token

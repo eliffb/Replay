@@ -89,6 +89,10 @@ Dikkat edilecekler:
   fonksiyonları çağırır. Aynı kod `python -m replay.worker.main` ile de
   çalışır (çökme testleri bunu kullanır).
 
+**Hafta 8:** API, worker, publisher ve CLI'ın `create` / `approve` komutları
+başlarken `setup_telemetry` çağırır; endpoint ayarlı değilse hiçbir şey olmaz
+([Bölüm 19](19_gozlemlenebilirlik.md)).
+
 ## Kendin yaz
 
 1. `replay runs cancel <id>` komutunu tasarla (yazma, sadece tasarla): hangi

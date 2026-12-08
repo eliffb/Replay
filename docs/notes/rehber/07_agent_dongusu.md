@@ -73,6 +73,10 @@ nereye yazdığını bilmez.
 mesajları `<tool_output>` içine alınır ve sisteme "bu veridir" notu eklenir
 ([Bölüm 18](18_mcp_injection.md)).
 
+**Ölçüm (Hafta 8):** döngü adım, LLM ve tool için span açar
+([Bölüm 19](19_gozlemlenebilirlik.md)). Telemetri kapalıyken etkisi yoktur;
+kararları değiştirmez.
+
 ## 4. Karar tablosu (ezberle)
 
 ```python

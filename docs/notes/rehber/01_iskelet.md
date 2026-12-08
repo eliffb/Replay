@@ -104,6 +104,9 @@ Her push'ta sırayla: `uv sync --locked` → `ruff check` → `mypy` → `pytest
 `docker build`. `--locked`: `uv.lock` `pyproject.toml` ile uyuşmuyorsa
 başarısız ol (biri bağımlılık ekleyip kilidi güncellemeyi unutmasın).
 
+**Hafta 8:** aktif bir span varsa log satırına `trace_id` ve `span_id` eklenir
+(`logging.py`); logdan trace'e geçebilirsin ([Bölüm 19](19_gozlemlenebilirlik.md)).
+
 ## Kendin yaz
 
 1. Boş bir dosyaya `Clock` protokolünü, `SystemClock` ve `FakeClock`'u yaz.

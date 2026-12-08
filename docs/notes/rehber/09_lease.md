@@ -14,6 +14,10 @@ leases(run_id uuid PRIMARY KEY REFERENCES runs,
 Run başına **tek satır**, sonsuza kadar. Lease bitince satır silinmez, çünkü
 `fencing_token` sayacı orada yaşıyor ve hep artmalı.
 
+Hafta 8'de iki sütun eklendi: `released` (işini bitirip mi bıraktı?) ve
+`taken_over_from` (bırakmadıysa kimden devralındı?). Yalnız gözlem içindir;
+sahiplik kararını etkilemez ([Bölüm 19](19_gozlemlenebilirlik.md)).
+
 ## 2. Dört fonksiyon
 
 ### `acquire`: tek SQL'de "boşsa al, sayacı artır"

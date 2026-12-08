@@ -52,6 +52,10 @@ yoldan yakalanır: heartbeat'ten (erken, nazik) ve `check`'ten (kesin).
 Process `kill -9` ile ölürse `finally` çalışmaz; o zaman lease 30 sn sonra
 kendiliğinden biter. Lease'in güzelliği bu: temizlik garanti değil, gerek de yok.
 
+**Hafta 8:** lease alındıktan sonra iş `run.work` span'inin içinde yapılır;
+birinden devralınmışsa `lease.takeover` yazılır
+([Bölüm 19](19_gozlemlenebilirlik.md)).
+
 ## 4. Heartbeat ve event loop
 
 ```python

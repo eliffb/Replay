@@ -4,7 +4,7 @@ Bu rehber, projeyi **sen yazmışsın gibi** bilmen için. Haftalık notlar
 (`week*_kavramlar.md`, `week*_mimari.md`) "ne yaptık" sorusunu cevaplıyor. Bu
 rehber ise "sıfırdan yazsaydım hangi sırayla, neyi neden yazardım?" sorusunu.
 
-**Kapsam:** Hafta 7 sonu. Projeye eklenen her şeyle birlikte
+**Kapsam:** Hafta 8 sonu. Projeye eklenen her şeyle birlikte
 bu rehber de güncellenir: değişen dosyanın bölümü düzeltilir, yeni bir katman
 gelirse yeni numaralı bölüm açılır ve aşağıdaki tabloya eklenir.
 
@@ -43,8 +43,9 @@ anlatabilmek ve testlerinden birini bozup neden bozulduğunu söyleyebilmek.
 | 16 | [Idempotency, UNKNOWN, retry, DLQ](16_idempotency_retry_dlq.md) | `store/tool_executions.py`, `retry.py`, `llm/ratelimit.py` | 5 |
 | 17 | [İzin ve insan onayı](17_izin_onay.md) | `tools/policy.py`, `tools/redact.py`, `store/approvals.py` | 6 |
 | 18 | [MCP adaptörü ve prompt injection](18_mcp_injection.md) | `tools/mcp.py`, `tools/untrusted.py`, `tests/security/` | 7 |
+| 19 | [Gözlemlenebilirlik](19_gozlemlenebilirlik.md) | `obs/`, `store/health.py`, `observability/` | 8 |
 
-Yazılış sırasıyla okuyacaksan 16, 17 ve 18'i 11'den sonra oku.
+Yazılış sırasıyla okuyacaksan 16–19'u 11'den sonra oku.
 
 ## Tek cümlede proje
 

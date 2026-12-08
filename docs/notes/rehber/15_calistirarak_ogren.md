@@ -478,6 +478,20 @@ Komutlar [week7_mimari.md](../week7_mimari.md) "Kendin dene" bölümünde.
 
 ---
 
+## Lab 16: Trace ve dashboard (Hafta 8)
+
+Komutlar [week8_mimari.md](../week8_mimari.md) "Kendin dene" bölümünde.
+
+| Deney | Bak | Anlaman gereken |
+|---|---|---|
+| 10 run oluştur | Grafana "Replay" | rate, p95, maliyet nereden geliyor |
+| Çökme + ikinci worker | Tempo'da `lease.takeover` | trace kopmuyor, ölenin span'leri yok |
+| Onaylı ödeme | aynı trace | `run.work` iki parça, arada insan |
+| Redis'i durdur, run oluştur | "Outbox lag" | publisher ölçmeye devam ediyor, sayı büyüyor |
+| Publisher'ı durdur | Prometheus → Alerts (5 dk) | veri yokluğu da alarm |
+
+---
+
 ## Lab sonunda kendini kontrol et
 
 Bunları **kendi cümlelerinle** söyleyebiliyor musun?

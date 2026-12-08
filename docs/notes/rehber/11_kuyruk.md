@@ -145,6 +145,11 @@ Aynı mesaj 3 kez gelirse:
 LLM 2 kez çağrılır (scenario'nun 2 turu), fazlası değil.
 `test_i8_same_message_three_times_runs_once` bunu `CountingLLM` ile sayıyor.
 
+**Hafta 8:** publisher 5 saniyede bir `sample_health` ile outbox gecikmesi, DLQ
+ve bekleyen onayları ölçer. Yalnız Postgres'e sorar; Redis kapalıyken de sayı
+gelir. Mesajda ayrıca `traceparent` taşınır; işleyişi etkilemez
+([Bölüm 19](19_gozlemlenebilirlik.md)).
+
 ## Kendin yaz
 
 1. `publish_batch`'i ezberden yaz. `send`'in yeri neden `SELECT` ile

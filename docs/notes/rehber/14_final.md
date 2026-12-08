@@ -58,6 +58,8 @@ Her birine 2–3 cümlelik cevap verebilmelisin:
 22. Cevap gelmezse neden "hayır"?
 23. MCP neden adapter, çekirdek değil?
 24. Prompt injection'a karşı neyi çözdün, neyi çözemedin?
+25. `traceparent` neden hem Postgres'te hem mesajda?
+26. `run_id` neden metrik etiketi değil?
 
 ## D. Sistemi kır (deneyler)
 
@@ -78,6 +80,7 @@ Her birine 2–3 cümlelik cevap verebilmelisin:
 - İzinli bir gönderme tool'u olan agent veri sızdırabilir (injection'ın tam
   çözümü yok).
 - MCP yalnız stdio; çağrı başına process; sunucu kapalıysa worker açılmaz.
+- Ölen process'in gönderilmemiş telemetrisi kaybolur; maliyet tahmindir.
 - Onay süresinin dolması publisher'a bağlı.
 - 429 beklemeleri de deneme bütçesinden yer.
 - Mesajın teslim sayısı kullanılmıyor; ölü consumer adları Redis grubundan

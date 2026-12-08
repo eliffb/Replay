@@ -1,6 +1,6 @@
 # Rehber 13: Testler
 
-210 test (biri yalnız `-m chaos` ile çalışan kill testi). Testleri bilmek, sistemin **neyi garanti ettiğini** bilmek demek.
+222 test (biri yalnız `-m chaos` ile çalışan kill testi). Testleri bilmek, sistemin **neyi garanti ettiğini** bilmek demek.
 Bir garantiyi anlatırken "hangi test kanıtlıyor?" diyebilmelisin.
 
 ## 1. Test piramidi
@@ -119,6 +119,7 @@ I8 testinin tek başına lease'i test etmediğini gösteriyor.
 | İzin ve onay | `test_policy_table`, `test_unlisted_tool_is_denied...`, `test_silence_means_no`, `test_only_one_answer_counts` |
 | MCP aynı kayıt ve izin hattında | `test_one_run_uses_local_and_mcp_tools`, `test_mcp_tools_need_the_same_permission` |
 | Ele geçirilmiş model ne yapabilir | `tests/security/` (20 senaryo) |
+| Tek run tek trace; içerik sızmaz | `test_telemetry.py` |
 | I3 | `test_i3_zombie...`, `test_write_with_old_token_is_rejected` |
 | I7 | `test_i7_redis_down_loses_nothing`, `test_publisher_killed_after_sending...` |
 | I8 | `test_i8_same_message_three_times_runs_once` |
