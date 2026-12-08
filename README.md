@@ -129,6 +129,19 @@ duration, step p95, estimated cost, outbox and recovery health). In Explore,
 metrics carry no prompts, arguments or results. See
 [ADR-008](docs/adr/008-observability.md).
 
+A run whose first worker was killed, taken over by a second one:
+
+![Trace with a lease takeover](docs/images/trace-takeover.png)
+
+Rate, errors and duration. (Taken before the axis of the failure share panel was
+limited to 100%; the values are all zero.)
+
+![Dashboard: runs](docs/images/dashboard-runs.png)
+
+Estimated cost (made-up prices, mock model) and recovery health:
+
+![Dashboard: cost and health](docs/images/dashboard-cost-health.png)
+
 ## Kill test
 
 `uv run pytest -m chaos -s` kills real worker processes 100 times at random

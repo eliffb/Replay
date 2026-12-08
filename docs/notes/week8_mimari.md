@@ -123,4 +123,4 @@ cümlelerinle yeniden yaz.
 - Alarmlar yalnız görünür, kimseye bildirim gitmez.
 - Grafana girişsiz; port yalnız bu makineye açık.
 - Tempo verisi container silinince gider.
-- Ekran görüntülerini senin alman gerekiyor.
+- Ekran görüntüleri README'de (`docs/images/`).
