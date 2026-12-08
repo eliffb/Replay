@@ -1,0 +1,34 @@
+1000 runs
+
+pg_stat_statements, by total time
+  total ms    calls  per run  mean ms  query
+      1746    25000     25.0    0.070  INSERT INTO events ( run_id, seq, type, schema_version, payload, created_at ) VALUES ($1, $2, $3, $4
+      1113    23058     23.1    0.048  SELECT id, status, agent_def, input, last_seq, created_at, updated_at FROM runs WHERE id = $1
+       754    25000     25.0    0.030  UPDATE runs SET last_seq = $1, updated_at = $2 WHERE id = $3
+       715    24000     24.0    0.030  UPDATE runs SET status = $1, retry_at = $2 WHERE id = $3 RETURNING created_at
+       681    28000     28.0    0.024  SELECT 1 FROM leases WHERE run_id = $1 AND fencing_token = $2 AND expires_at > $3 FOR SHARE
+       507    25000     25.0    0.020  SELECT last_seq FROM runs WHERE id = $1 FOR UPDATE
+       280     3000      3.0    0.093  INSERT INTO tool_executions (idempotency_key, run_id, step_no, tool_call_id, tool, tool_schema_versi
+       239     1000      1.0    0.239  INSERT INTO outbox (topic, payload, created_at, available_at) VALUES ($1, $2 || coalesce((SELECT jso
+       219     4000      4.0    0.055  INSERT INTO steps (run_id, step_no, status, attempts) VALUES ($1, $2, 'running', 1)
+       197     2000      2.0    0.098  INSERT INTO snapshots (run_id, upto_seq, state_version, state) VALUES ($1, $2, $3, $4)
+       175     3000      3.0    0.058  UPDATE tool_executions SET status = $1, result = $2, updated_at = $3 WHERE idempotency_key = $4
+       151     1000      1.0    0.151  INSERT INTO runs (id, status, agent_def, input, last_seq, created_at, updated_at, traceparent) VALUE
+       133    53793     53.8    0.002  BEGIN
+       128     4000      4.0    0.032  UPDATE steps SET status = 'completed' WHERE run_id = $1 AND step_no = $2
+        93     1000      1.0    0.093  INSERT INTO leases (run_id, worker_id, fencing_token, expires_at) VALUES ($1, $2, $5, $3) ON CONFLIC
+
+commits 82276, sessions opened 23305 (incl. warm-up)
+
+redis INFO commandstats
+# Commandstats
+cmdstat_hello:calls=9,usec=30,usec_per_call=3.33,rejected_calls=0,failed_calls=0
+cmdstat_client|setinfo:calls=18,usec=6,usec_per_call=0.33,rejected_calls=0,failed_calls=0
+cmdstat_xgroup|create:calls=8,usec=13,usec_per_call=1.62,rejected_calls=0,failed_calls=7
+cmdstat_xadd:calls=1030,usec=5153,usec_per_call=5.00,rejected_calls=0,failed_calls=0
+cmdstat_xautoclaim:calls=1078,usec=38522,usec_per_call=35.73,rejected_calls=0,failed_calls=0
+cmdstat_ping:calls=109,usec=187,usec_per_call=1.72,rejected_calls=0,failed_calls=0
+cmdstat_xreadgroup:calls=1072,usec=23843,usec_per_call=22.24,rejected_calls=0,failed_calls=0
+cmdstat_xack:calls=1030,usec=11477,usec_per_call=11.14,rejected_calls=0,failed_calls=0
+
+redis SLOWLOG GET 5

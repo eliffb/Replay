@@ -91,10 +91,13 @@ def migrate() -> None:
 @app.command()
 def worker(
     once: bool = typer.Option(False, "--once", help="Exit when there is no work."),
+    concurrency: int | None = typer.Option(
+        None, help="Runs at once. Default: REPLAY_CONCURRENCY or 8."
+    ),
 ) -> None:
     """Execute runs from the Redis queue (--once: from Postgres, then exit)."""
     setup_logging()
-    asyncio.run(run_worker(once=once))
+    asyncio.run(run_worker(once=once, concurrency=concurrency))
 
 
 @app.command()

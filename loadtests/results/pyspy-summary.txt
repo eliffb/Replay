@@ -1,0 +1,38 @@
+py-spy on one worker process under load, 200 samples/s, only samples where a
+thread was active. More samples mean more CPU used.
+
+== before, 1 slot
+775 samples
+ 43.9%  inside psycopg
+ 15.0%  inside httpx (model calls)
+  1.7%  inside redis
+
+deepest line of this project:
+ 15.2%  (no replay frame)
+ 14.5%  post_json (replay/llm/http.py:34)
+  9.7%  record_event (replay/store/runs.py:200)
+  9.0%  worker (replay/cli/main.py:97)
+  6.3%  append_event (replay/store/events.py:37)
+  5.2%  check (replay/store/leases.py:109)
+  4.9%  append_event (replay/store/events.py:27)
+  4.9%  append_event (replay/store/events.py:53)
+  4.3%  record_event (replay/store/runs.py:204)
+  2.7%  PostgresSink.append (replay/worker/runner.py:82)
+
+== 16 slots, pooled API
+11082 samples
+ 74.7%  inside psycopg
+ 12.6%  inside httpx (model calls)
+  0.9%  inside redis
+
+deepest line of this project:
+ 17.9%  record_event (replay/store/runs.py:200)
+ 12.4%  post_json (replay/llm/http.py:34)
+  9.5%  check (replay/store/leases.py:109)
+  8.4%  append_event (replay/store/events.py:53)
+  8.3%  append_event (replay/store/events.py:37)
+  8.1%  append_event (replay/store/events.py:27)
+  8.0%  record_event (replay/store/runs.py:204)
+  5.3%  (no replay frame)
+  3.7%  worker (replay/cli/main.py:100)
+  2.1%  claim (replay/store/tool_executions.py:33)

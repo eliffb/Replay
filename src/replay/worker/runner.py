@@ -10,7 +10,7 @@ import contextlib
 import enum
 import logging
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import timedelta
 from uuid import UUID
 
@@ -61,6 +61,23 @@ class Outcome(enum.Enum):
     WAITING = "waiting"  # for a retry time or for a human
     BROKEN = "broken"  # unreadable history: moved to the dead letter queue
     MISSING = "missing"  # no such run
+
+
+async def serve_all(
+    workers: Sequence["Worker"],
+    redis: aioredis.Redis,
+    should_stop: StopCheck,
+    block_ms: int = 1000,
+    claim_idle_ms: int = 60_000,
+) -> None:
+    """Consume with several workers side by side, one run each. They are as
+    independent as separate processes, so each needs its own connections.
+    If one of them fails, all are cancelled."""
+    async with asyncio.TaskGroup() as group:
+        for worker in workers:
+            group.create_task(
+                worker.serve(redis, should_stop, block_ms, claim_idle_ms)
+            )
 
 
 class PostgresSink:

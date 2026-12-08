@@ -1,14 +1,18 @@
+import threading
+from contextlib import AbstractContextManager
 from dataclasses import asdict
 from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, HTTPException
+from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
 from replay.clock import SystemClock
 from replay.config import DATABASE_URL
 from replay.events import ApprovalChoice
 from replay.idgen import SystemIdGen
+from replay.settings import env
 from replay.state_machine import RunStatus
 from replay.store import approvals, runs
 from replay.store.events import RunNotFoundError
@@ -17,6 +21,37 @@ from replay.worker.agent_loop import AgentConfig
 router = APIRouter()
 id_gen = SystemIdGen()
 clock = SystemClock()
+
+_pool: ConnectionPool | None = None
+_pool_lock = threading.Lock()
+
+
+def connection() -> AbstractContextManager[psycopg.Connection]:
+    """A pooled, autocommit connection. Opening one per request costs a new
+    Postgres process and a password check; under load that was the bottleneck.
+    """
+    global _pool
+    with _pool_lock:
+        if _pool is None or _pool.conninfo != DATABASE_URL:
+            close_pool()
+            _pool = ConnectionPool(
+                DATABASE_URL,
+                min_size=1,
+                max_size=int(env("REPLAY_API_POOL", "10")),
+                kwargs={"autocommit": True},
+                # Replace a connection that died, e.g. when Postgres restarted.
+                check=ConnectionPool.check_connection,
+                timeout=5,
+                open=True,
+            )
+        return _pool.connection()
+
+
+def close_pool() -> None:
+    global _pool
+    if _pool is not None:
+        _pool.close()
+        _pool = None
 
 
 class RunInput(BaseModel):
@@ -39,7 +74,7 @@ def create_run(request: CreateRunRequest) -> dict[str, str]:
     now = clock.now()
 
     try:
-        with psycopg.connect(DATABASE_URL) as conn:
+        with connection() as conn:
             runs.create_run(
                 conn,
                 run_id,
@@ -63,7 +98,7 @@ def get_run(run_id: UUID) -> dict[str, object]:
         raise HTTPException(status_code=500, detail="DATABASE_URL is not configured")
 
     try:
-        with psycopg.connect(DATABASE_URL) as conn:
+        with connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
@@ -102,7 +137,7 @@ def get_run_events(run_id: UUID) -> list[dict[str, object]]:
         raise HTTPException(status_code=500, detail="DATABASE_URL is not configured")
 
     try:
-        with psycopg.connect(DATABASE_URL) as conn:
+        with connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "SELECT 1 FROM runs WHERE id = %s",
@@ -157,7 +192,7 @@ class ApprovalAnswer(BaseModel):
 @router.get("/runs/{run_id}/approvals")
 def get_approvals(run_id: UUID) -> list[dict[str, object]]:
     """The open question of a run, if it is waiting."""
-    with psycopg.connect(DATABASE_URL) as conn:
+    with connection() as conn:
         try:
             runs.get_run(conn, run_id)
         except RunNotFoundError:
@@ -168,7 +203,7 @@ def get_approvals(run_id: UUID) -> list[dict[str, object]]:
 # No authentication yet: whoever can reach the API can approve. Local use only.
 @router.post("/runs/{run_id}/approvals")
 def post_approval(run_id: UUID, answer: ApprovalAnswer) -> dict[str, str]:
-    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
+    with connection() as conn:
         try:
             runs.decide_approval(
                 conn,

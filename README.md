@@ -37,7 +37,7 @@ Features will be documented as they are implemented and tested.
 docker compose --profile core --profile queue --profile ai up -d --build
 uv run replay db migrate
 uv run replay publisher &   # outbox -> Redis
-uv run replay worker &      # Redis -> runs (start as many as you like)
+uv run replay worker &      # Redis -> runs, 8 at once (start as many as you like)
 uv run replay runs create "say hello" --model single_tool
 uv run replay runs list
 ```
@@ -165,6 +165,59 @@ First difference at line 1:
 `replay to-test <run> --agent-file examples/agents/triage.yaml` turns a run into
 a pytest regression test ([an example](tests/regression/)). Runs recorded before
 this feature cannot be replayed. See [ADR-009](docs/adr/009-replay-modes.md).
+
+## Performance
+
+Measured with [k6](loadtests/) against a mock model (log-normal, median 50 ms);
+a run is 4 model calls and 3 tool calls. One laptop, everything in Docker
+(16 CPUs, 15.5 GB), empty database and warm-up before each measurement, median
+of 3. These numbers compare versions of this engine; they say nothing about a
+real model or a real deployment.
+
+![Throughput](docs/images/bench-throughput.png)
+
+![Latency](docs/images/bench-latency.png)
+
+200 runs at once, 300 runs per measurement:
+
+| Worker processes | Before: runs/s | After: runs/s | Before: p95 | After: p95 |
+|---|---|---|---|---|
+| 1 | 2.5 | 13.0 | 80.2 s | 15.4 s |
+| 2 | 5.0 | 20.7 | 40.4 s | 8.9 s |
+| 4 | 9.5 | 36.9 | 20.9 s | 5.0 s |
+
+At a fixed 5 new runs a second (open model, 1 process) p95 went from 29 s,
+with a growing queue, to 0.7 s. At 2 a second both were under 0.8 s: the change
+adds capacity, it does not make a single run faster.
+
+### Finding the bottleneck
+
+1. **One run per process.** Throughput grew with processes while Postgres spent
+   about 1 s on queries per minute: workers were waiting for the model. Fix: a
+   process works on 8 runs at once
+   ([ADR-010](docs/adr/010-worker-concurrency.md)). 2.5 → 10 runs/s.
+2. **A new database connection per API request.** Next, the API used 3 cores
+   and answered in 1 s (p95). A connection pool brought that to 0.3 s, API CPU
+   from 314% to 123% and Postgres from 185% to 41%. Throughput hardly moved
+   (10.0 → 10.8): wasteful, but not the limit.
+3. **Still open: CPU per worker process.** More than 8 slots made one process
+   slower, while 1, 2 and 4 processes gave 11, 19 and 36 runs/s. The profile
+   points at the database round trips of writing each event (6 to 8 per event).
+
+The numbers in this list come from longer measurements (1000 runs), which gave
+lower throughput than the 300-run ones in the table; I have not found out why.
+With 10 runs at once, 2 and 4 processes both stop near 15 runs/s because the
+load generator offers no more.
+
+```bash
+docker build -t replay-bench:current .
+uv run python loadtests/bench.py matrix --concurrency 8 --out mine
+uv run python loadtests/bench.py down
+```
+
+Raw results, profiles and the environment are in
+[loadtests/results/](loadtests/results/). "Before" is commit `cd85ff1` plus the
+`bench` mock scenario.
 
 ## Kill test
 

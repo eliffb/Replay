@@ -1,0 +1,4 @@
+label,mode,workers,concurrency,vus,rate,rep,runs,succeeded,runs_per_s,p50_s,p95_s,p99_s,error_rate,http_failed,http_p95_ms,dropped,cpu_postgres,cpu_api,cpu_worker,cpu_publisher,cpu_mock_llm,cpu_k6
+pool,closed,1,8,200,0,1,1000,1000,11.27,17.764,18.799,18.922,0.0,0,239.0,0,41.5,121.1,121.1,0.6,5.7,27.5
+pool,closed,2,8,200,0,1,1000,1000,19.36,9.828,10.771,10.897,0.0,0,324.2,0,68.8,127.4,254.5,0.8,10.3,28.7
+pool,closed,4,8,200,0,1,1000,1000,35.84,4.812,5.727,5.901,0.0,0,450.6,0,129.2,132.4,497.7,1.2,22.7,28.2

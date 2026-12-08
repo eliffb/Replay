@@ -1,0 +1,6 @@
+host: Windows 11
+docker VM: 16 CPU, 16613822464 bytes RAM
+docker: 29.9.3
+images: postgres:16, redis:7, grafana/k6:1.0.0, python:3.12-slim
+mock LLM latency: log-normal, median 50 ms, sigma 0.5
+run: 4 model calls, 3 tool calls

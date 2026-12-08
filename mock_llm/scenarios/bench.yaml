@@ -1,0 +1,18 @@
+# Week 10 load tests: four model calls and three tool calls per run.
+# 50 ms is far faster than a real model. That is on purpose: the less time a
+# run spends waiting for the model, the more the engine itself shows.
+turns:
+  - tool_calls:
+      - name: echo
+        arguments: { text: "one" }
+  - tool_calls:
+      - name: echo
+        arguments: { text: "two" }
+  - tool_calls:
+      - name: echo
+        arguments: { text: "three" }
+  - content: "done"
+latency:
+  distribution: lognormal
+  ms: 50
+  sigma: 0.5

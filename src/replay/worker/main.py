@@ -2,15 +2,20 @@
 
 Without --once it consumes the Redis queue; with --once it works through
 what Postgres has and exits, no Redis needed.
+
+One process works on several runs at once (--concurrency): a run spends most
+of its time waiting for a model or a tool.
 """
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import os
 import signal
 import socket
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from types import FrameType
@@ -31,9 +36,12 @@ from replay.obs.setup import setup_telemetry
 from replay.settings import database_url, env, redis_url
 from replay.tools.builtin import default_registry
 from replay.tools.mcp import load_config, register_mcp_tools
-from replay.worker.runner import Worker
+from replay.worker.runner import Worker, serve_all
 
 logger = logging.getLogger(__name__)
+
+# Runs one process works on at once; each costs two Postgres connections.
+DEFAULT_CONCURRENCY = 8
 
 
 def install_stop_handlers() -> threading.Event:
@@ -51,7 +59,16 @@ def install_stop_handlers() -> threading.Event:
     return stop
 
 
-async def run_worker(once: bool = False) -> None:
+async def run_worker(once: bool = False, concurrency: int | None = None) -> None:
+    if concurrency is None:
+        concurrency = int(env("REPLAY_CONCURRENCY", str(DEFAULT_CONCURRENCY)))
+    if concurrency < 1:
+        raise SystemExit("The concurrency must be at least 1")
+    slots = 1 if once else concurrency
+    # The database calls run in threads: enough for every slot and its heartbeat.
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(max_workers=2 * slots + 4)
+    )
     stop = install_stop_handlers()
     setup_telemetry("replay-worker")
     metrics.prices()  # a broken price file should stop the start, not a run
@@ -73,10 +90,13 @@ async def run_worker(once: bool = False) -> None:
     rate = float(env("REPLAY_LLM_RATE", "0"))
     burst = int(env("REPLAY_LLM_BURST", "5"))
 
-    with (
-        psycopg.connect(database_url(), autocommit=True) as conn,
-        psycopg.connect(database_url(), autocommit=True) as lease_conn,
-    ):
+    with contextlib.ExitStack() as connections:
+
+        def connect() -> psycopg.Connection:
+            return connections.enter_context(
+                psycopg.connect(database_url(), autocommit=True)
+            )
+
         async with httpx.AsyncClient(base_url=base_url) as http:
             llm: LLMClient
             if provider == "gemini":
@@ -87,23 +107,28 @@ async def run_worker(once: bool = False) -> None:
             if rate > 0:
                 bucket = TokenBucket(limiter_redis, "replay:llm-rate", rate, burst)
                 llm = RateLimitedClient(llm, bucket)
-            worker = Worker(
-                conn,
-                lease_conn,
-                llm,
-                tools,
-                SystemClock(),
-                worker_id,
-                lease_ttl=lease_ttl,
-            )
-            logger.info("Worker %s started", worker_id)
+            # A slot is a whole worker with its own connections and its own
+            # name, so leases tell the slots of one process apart.
+            workers = [
+                Worker(
+                    connect(),
+                    connect(),
+                    llm,
+                    tools,
+                    SystemClock(),
+                    worker_id if slots == 1 else f"{worker_id}-{slot}",
+                    lease_ttl=lease_ttl,
+                )
+                for slot in range(slots)
+            ]
+            logger.info("Worker %s started, %d runs at once", worker_id, slots)
             try:
                 if once:
-                    await worker.drain(stop.is_set)
+                    await workers[0].drain(stop.is_set)
                     return
                 redis = aioredis.Redis.from_url(redis_url())
                 try:
-                    await worker.serve(redis, stop.is_set)
+                    await serve_all(workers, redis, stop.is_set)
                 finally:
                     await redis.aclose()
             finally:
@@ -113,9 +138,10 @@ async def run_worker(once: bool = False) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true", help="exit when idle")
+    parser.add_argument("--concurrency", type=int, help="runs at once")
     args = parser.parse_args()
     setup_logging()
-    asyncio.run(run_worker(once=args.once))
+    asyncio.run(run_worker(once=args.once, concurrency=args.concurrency))
 
 
 if __name__ == "__main__":

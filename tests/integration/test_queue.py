@@ -23,7 +23,7 @@ from replay.queue.publisher import Publisher
 from replay.state_machine import RunStatus
 from replay.store import leases
 from replay.store.runs import create_run, load_events, load_state
-from replay.worker.runner import Worker
+from replay.worker.runner import Worker, serve_all
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 MakeWorker = Callable[..., Worker]
@@ -225,6 +225,58 @@ async def test_unreadable_message_is_dropped(
         )
 
     await _serve_until_idle([make_worker("w1")], redis_url)  # does not get stuck
+
+
+class OverlapLLM:
+    """Remembers how many calls were in flight at the same time."""
+
+    def __init__(self, inner: MockClient) -> None:
+        self._inner = inner
+        self._now = 0
+        self.peak = 0
+
+    async def complete(self, request: LLMRequest) -> LLMResponse:
+        self._now += 1
+        self.peak = max(self.peak, self._now)
+        try:
+            await asyncio.sleep(0.2)
+            return await self._inner.complete(request)
+        finally:
+            self._now -= 1
+
+
+async def test_slots_of_one_process_work_side_by_side(
+    conn: psycopg.Connection,
+    redis_url: str,
+    make_worker: MakeWorker,
+    mock_llm: MockClient,
+) -> None:
+    run_ids = [_new_run(conn, number) for number in range(1, 5)]
+    with Redis.from_url(redis_url) as redis:
+        Publisher(conn, redis, FakeClock(NOW)).drain()
+    llm = OverlapLLM(mock_llm)
+    workers = [make_worker(f"w-{slot}", llm=llm) for slot in range(4)]
+
+    def all_ended() -> bool:
+        states = [load_state(conn, run_id) for run_id in run_ids]
+        return all(s.status is RunStatus.SUCCEEDED for s in states)
+
+    stop = asyncio.Event()
+    async with aioredis.Redis.from_url(redis_url) as client:
+        serving = asyncio.create_task(
+            serve_all(workers, client, stop.is_set, block_ms=50)
+        )
+        try:
+            async with asyncio.timeout(30):
+                while not all_ended():
+                    await asyncio.sleep(0.05)
+        finally:
+            stop.set()
+            await serving
+
+    assert llm.peak == 4
+    for run_id in run_ids:
+        assert _types(conn, run_id).count("LlmRequested") == 2
 
 
 # The sweeper -----------------------------------------------------------------

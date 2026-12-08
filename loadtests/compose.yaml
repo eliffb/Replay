@@ -1,0 +1,80 @@
+# A throwaway stack for load tests. It has its own project name, database and
+# Redis, so it never touches the development data. Use loadtests/bench.py.
+name: replay-bench
+
+x-app: &app
+  image: replay-bench:${BENCH_TAG:-current}
+  environment: &app-env
+    APP_NAME: Replay
+    APP_ENV: bench
+    DATABASE_URL: postgresql://replay:replay_bench@postgres:5432/replay
+    REDIS_URL: redis://redis:6379/0
+    LLM_BASE_URL: http://mock-llm:8001
+    MOCK_SEED: "42"
+    REPLAY_CONCURRENCY: ${REPLAY_CONCURRENCY:-1}
+
+services:
+  postgres:
+    image: postgres:16
+    # pg_stat_statements: which queries the time goes to.
+    command: >
+      postgres -c shared_preload_libraries=pg_stat_statements
+      -c track_io_timing=on -c max_connections=300
+    environment:
+      POSTGRES_DB: replay
+      POSTGRES_USER: replay
+      POSTGRES_PASSWORD: replay_bench
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      # -h: the init-time server only listens on the socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U replay -d replay"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *app
+    command: ["replay", "db", "migrate"]
+    profiles: [tools]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  mock-llm:
+    <<: *app
+    command: ["uvicorn", "mock_llm.server:app", "--host", "0.0.0.0",
+              "--port", "8001", "--no-access-log"]
+
+  api:
+    <<: *app
+    command: ["uvicorn", "replay.main:app", "--host", "0.0.0.0",
+              "--port", "8000", "--no-access-log"]
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  publisher:
+    <<: *app
+    command: ["replay", "publisher"]
+
+  worker:
+    <<: *app
+    command: ["replay", "worker"]
+
+  k6:
+    image: grafana/k6:1.0.0
+    profiles: [tools]
+    volumes:
+      - ./load.js:/load.js:ro
