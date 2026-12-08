@@ -77,6 +77,10 @@ mesajları `<tool_output>` içine alınır ve sisteme "bu veridir" notu eklenir
 ([Bölüm 19](19_gozlemlenebilirlik.md)). Telemetri kapalıyken etkisi yoktur;
 kararları değiştirmez.
 
+**Replay dikişi (Hafta 9):** `drive(..., execute=...)` tool yürütmeyi dışarıdan
+alabilir; playback ve re-execution aynı döngüyü kullanır
+([Bölüm 20](20_replay.md)).
+
 ## 4. Karar tablosu (ezberle)
 
 ```python

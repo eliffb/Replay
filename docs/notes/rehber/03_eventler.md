@@ -102,6 +102,10 @@ Yazarken: `event.model_dump(mode="json")` → jsonb. Okurken:
 yazarken tipi tekrar söylemene gerek yok, ama yanlış tipte bir dict geldiğinde
 reddedilir.
 
+**Hafta 9:** bazı event'lere replay için alanlar eklendi (istek hash'i, tool
+riski, hata sınıfı, süre). Hepsinin varsayılanı var; eski satırlar okunur
+([Bölüm 20](20_replay.md)).
+
 ## Kendin yaz
 
 1. `ToolResulted` sınıfını ezberden yaz (alanlar ve varsayılanları).

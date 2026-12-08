@@ -119,6 +119,9 @@ dağılımı (fixed/uniform/lognormal), hata oranları, `MOCK_SEED` ile tekrar
 
 Tool çağrısı id'leri `call_{tur}_{n}`: tekrarlanan turda bile benzersiz.
 
+**Hafta 9:** istemcilerin `provider` adı event'e yazılır. Mock senaryoları
+`variants` ile system prompt'a göre farklı davranabilir (`triage.yaml`).
+
 ## Kendin yaz
 
 1. `post_json`'ı ezberden yaz (hata sınıflandırması dahil).

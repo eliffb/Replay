@@ -492,6 +492,20 @@ Komutlar [week8_mimari.md](../week8_mimari.md) "Kendin dene" bölümünde.
 
 ---
 
+## Lab 17: Replay ve regresyon (Hafta 9)
+
+Komutlar [week9_mimari.md](../week9_mimari.md) "Kendin dene" bölümünde.
+
+| Deney | Bak | Anlaman gereken |
+|---|---|---|
+| `playback $id` | "Identical" | model ve tool'a hiç gidilmedi |
+| Docker kapalıyken `.json` ile playback | yine geçer | I4 |
+| `rerun` yeni prompt ile | `-` / `+` satırları | sapma noktası |
+| `triage.yaml`'ı boz, pytest | `behaves` kırılır | regresyon yakalandı |
+| Eski bir run'ı playback | red mesajı | strict mod |
+
+---
+
 ## Lab sonunda kendini kontrol et
 
 Bunları **kendi cümlelerinle** söyleyebiliyor musun?

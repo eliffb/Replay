@@ -93,6 +93,9 @@ Dikkat edilecekler:
 başlarken `setup_telemetry` çağırır; endpoint ayarlı değilse hiçbir şey olmaz
 ([Bölüm 19](19_gozlemlenebilirlik.md)).
 
+**Hafta 9:** `replay playback`, `rerun`, `to-test` ve `runs create
+--agent-file` ([Bölüm 20](20_replay.md)).
+
 ## Kendin yaz
 
 1. `replay runs cancel <id>` komutunu tasarla (yazma, sadece tasarla): hangi

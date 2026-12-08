@@ -60,6 +60,8 @@ Her birine 2–3 cümlelik cevap verebilmelisin:
 24. Prompt injection'a karşı neyi çözdün, neyi çözemedin?
 25. `traceparent` neden hem Postgres'te hem mesajda?
 26. `run_id` neden metrik etiketi değil?
+27. Playback ile re-execution farkı nedir, hangisi ne zaman?
+28. Replay'in "aynı" olduğunu hangi koşulda iddia edebilirsin?
 
 ## D. Sistemi kır (deneyler)
 
@@ -81,6 +83,8 @@ Her birine 2–3 cümlelik cevap verebilmelisin:
   çözümü yok).
 - MCP yalnız stdio; çağrı başına process; sunucu kapalıysa worker açılmaz.
 - Ölen process'in gönderilmemiş telemetrisi kaybolur; maliyet tahmindir.
+- Motorun yazdığı biçim değişirse eski fixture'lar kırılır; re-execution ilk
+  yeni çağrıda durur.
 - Onay süresinin dolması publisher'a bağlı.
 - 429 beklemeleri de deneme bütçesinden yer.
 - Mesajın teslim sayısı kullanılmıyor; ölü consumer adları Redis grubundan
