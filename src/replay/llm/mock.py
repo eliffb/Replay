@@ -9,6 +9,8 @@ from replay.llm.types import LLMRequest, LLMResponse
 
 
 class MockClient:
+    provider = "mock"
+
     def __init__(self, http: httpx.AsyncClient, timeout: float = 30.0) -> None:
         # The caller owns `http` (base_url, connection pool, closing).
         self._http = http

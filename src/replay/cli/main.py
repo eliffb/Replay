@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+from pathlib import Path
 from uuid import UUID
 
+import httpx
 import psycopg
 import typer
 
@@ -11,11 +13,25 @@ from replay.clock import SystemClock
 from replay.core.fold import InvalidEventError
 from replay.events import ApprovalChoice
 from replay.idgen import SystemIdGen
+from replay.llm.client import LLMClient
+from replay.llm.gemini import GeminiClient
+from replay.llm.mock import MockClient
 from replay.logging import setup_logging
 from replay.migrate import MigrationError, apply_migrations
 from replay.obs.setup import setup_telemetry
 from replay.queue.publisher import run_publisher
-from replay.settings import database_url
+from replay.replay.diff import compare
+from replay.replay.playback import DivergenceError, play_back
+from replay.replay.recording import (
+    Recording,
+    RecordingError,
+    load_recording,
+    read_recording,
+    with_agent_file,
+)
+from replay.replay.reexecute import Reexecution, reexecute
+from replay.replay.to_test import write_test
+from replay.settings import database_url, env
 from replay.store import approvals, dead_letters, tool_executions
 from replay.store.events import RunNotFoundError
 from replay.store.runs import (
@@ -29,6 +45,8 @@ from replay.store.runs import (
     load_state,
     requeue,
 )
+from replay.tools.builtin import default_registry
+from replay.tools.mcp import load_config, register_mcp_tools
 from replay.tools.registry import SideEffect
 from replay.worker.agent_loop import AgentConfig
 from replay.worker.main import run_worker
@@ -88,6 +106,11 @@ def publisher(
     run_publisher(once=once)
 
 
+_AGENT_FILE = typer.Option(
+    None, "--agent-file", help="YAML with model, system, allowed_tools..."
+)
+
+
 @runs_app.command("create")
 def create(
     prompt: str,
@@ -98,6 +121,7 @@ def create(
         False, "--no-approval", help="Do not ask before destructive tools."
     ),
     on_reject: str = typer.Option("skip", help="skip or fail"),
+    agent_file: Path | None = _AGENT_FILE,
 ) -> None:
     """Queue a new run."""
     run_id = SystemIdGen().new_id()
@@ -111,7 +135,9 @@ def create(
                 "on_reject": on_reject,
             }
         )
-    except ValueError as exc:
+        if agent_file:  # its settings win over the options
+            config = with_agent_file(config.model_dump(mode="json"), agent_file)
+    except (ValueError, OSError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from None
     setup_telemetry("replay-cli")
@@ -273,6 +299,128 @@ def reject(run_id: UUID, by: str = _BY, comment: str = _COMMENT) -> None:
 def mark_done(run_id: UUID, by: str = _BY, comment: str = _COMMENT) -> None:
     """An unknown outcome turned out to have happened."""
     _answer(run_id, "mark_done", by, comment)
+
+
+def _recording(source: str) -> Recording:
+    """A run id, or the path of a recording file (no database needed)."""
+    try:
+        if source.endswith(".json"):
+            return read_recording(Path(source))
+        with _connect() as conn:
+            return load_recording(conn, UUID(source))
+    except RunNotFoundError:
+        raise _not_found(UUID(source)) from None
+    except (OSError, ValueError, InvalidEventError, RecordingError) as exc:
+        typer.echo(f"Cannot read {source}: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+
+
+@app.command()
+def playback(source: str) -> None:
+    """Replay a run on its recording: no model, no tools, same events."""
+    recording = _recording(source)
+    try:
+        state = asyncio.run(play_back(recording))
+    except (DivergenceError, RecordingError) as exc:
+        typer.echo(f"Diverged: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(f"Identical: {len(recording.events)} events")
+    typer.echo(f"status:  {state.status.value}")
+    typer.echo(f"output:  {state.output}")
+
+
+async def _reexecute(recording: Recording, config: AgentConfig) -> Reexecution:
+    # The same provider and tool declarations a worker would use.
+    tools = default_registry(Path(env("REPLAY_SANDBOX", ".sandbox")), {})
+    if mcp_config := env("REPLAY_MCP_CONFIG", ""):
+        await register_mcp_tools(tools, load_config(Path(mcp_config)))
+    gemini = env("LLM_PROVIDER", "mock") == "gemini"
+    base_url = "" if gemini else env("LLM_BASE_URL", "http://localhost:8001")
+    async with httpx.AsyncClient(base_url=base_url) as http:
+        llm: LLMClient = (
+            GeminiClient(env("GEMINI_API_KEY", ""), http, SystemIdGen())
+            if gemini
+            else MockClient(http)
+        )
+        return await reexecute(recording, llm, config, tools)
+
+
+@app.command()
+def rerun(
+    run_id: str,
+    model: str | None = typer.Option(None),
+    system: str | None = typer.Option(None, help="New system prompt."),
+    agent_file: Path | None = _AGENT_FILE,
+    live: bool = typer.Option(
+        False, "--live", help="Queue a real new run instead: tools do run."
+    ),
+) -> None:
+    """Run the same input with a new version and show what changes.
+
+    Without --live nothing is executed: tool results come from the recording.
+    """
+    recording = _recording(run_id)
+    changes: dict[str, object] = {
+        key: value
+        for key, value in (("model", model), ("system", system))
+        if value is not None
+    }
+    try:
+        definition = {**recording.agent_def, **changes}
+        config = (
+            with_agent_file(definition, agent_file)
+            if agent_file
+            else AgentConfig.model_validate(definition)
+        )
+    except (ValueError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from None
+
+    if live:
+        # Anything that writes waits for a person, whatever the original said.
+        risks = {*config.approval_risks, SideEffect.WRITE, SideEffect.DESTRUCTIVE}
+        config = config.model_copy(update={"approval_risks": sorted(risks)})
+        new_id = SystemIdGen().new_id()
+        setup_telemetry("replay-cli")
+        with _connect() as conn:
+            create_run(
+                conn,
+                new_id,
+                config.model_dump(mode="json"),
+                recording.created.input,
+                SystemClock().now(),
+            )
+        typer.echo(new_id)
+        return
+
+    try:
+        result = asyncio.run(_reexecute(recording, config))
+    except RecordingError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(compare(recording.events, result.events).render())
+    if result.stopped:
+        typer.echo(f"Stopped: {result.stopped}")
+
+
+_OUT = typer.Option(Path("tests/regression"), help="Directory.")
+
+
+@app.command("to-test")
+def to_test(
+    run_id: str,
+    out: Path = _OUT,
+    agent_file: Path | None = _AGENT_FILE,
+) -> None:
+    """Make a pytest regression test from a run."""
+    recording = _recording(run_id)
+    try:
+        test, fixture = write_test(recording, out, agent_file)
+    except (RecordingError, InvalidEventError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(f"{test}\n{fixture}")
+    typer.echo("The fixture holds the run's prompts and results: read it first.")
 
 
 if __name__ == "__main__":

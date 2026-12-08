@@ -33,6 +33,11 @@ class LlmRequested(EventBase):
     run_id: str
     step_no: int = Field(ge=1)
     request: dict[str, object]
+    # For replay (ADR-009). Empty in runs recorded before it.
+    request_hash: str = ""
+    provider: str = ""
+    agent_hash: str = ""
+    prompt_hash: str = ""
 
 
 class LlmResponded(EventBase):
@@ -50,6 +55,10 @@ class ToolRequested(EventBase):
     tool_call_id: str
     arguments: dict[str, object]  # secrets redacted
     tool_version: str = ""  # hash of the tool's argument schema
+    # What the tool declared; empty for a tool that does not exist.
+    side_effect: str = ""
+    idempotent: bool = False
+    reconcilable: bool = False
 
 
 class ToolResulted(EventBase):
@@ -59,6 +68,8 @@ class ToolResulted(EventBase):
     tool_call_id: str
     result: dict[str, object] = Field(default_factory=dict)
     is_error: bool = False
+    error_class: str = ""
+    duration_ms: int | None = None  # a measurement; replay ignores it
 
 
 class StepCompleted(EventBase):

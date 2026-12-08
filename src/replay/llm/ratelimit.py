@@ -61,6 +61,7 @@ class RateLimitedClient:
     def __init__(self, inner: LLMClient, bucket: TokenBucket) -> None:
         self._inner = inner
         self._bucket = bucket
+        self.provider: str = getattr(inner, "provider", "")
 
     async def complete(self, request: LLMRequest) -> LLMResponse:
         try:

@@ -10,7 +10,8 @@ dead worker means the outcome is unknown (docs/adr/006).
 
 import asyncio
 import logging
-from collections.abc import Callable
+import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Literal, Protocol
@@ -37,6 +38,7 @@ from replay.events import (
     ToolRequested,
     ToolResulted,
 )
+from replay.hashing import canonical_hash
 from replay.llm.client import LLMClient
 from replay.llm.errors import LLMError
 from replay.llm.types import LLMRequest, Message, ToolCall
@@ -105,6 +107,21 @@ class EventSink(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class ToolOutcome:
+    # ok / error: the model gets `content`. retry: it did not happen, try
+    # again. ambiguous: it may or may not have happened.
+    kind: Literal["ok", "error", "retry", "ambiguous"]
+    content: str
+    error_class: str = ""
+
+
+# Runs one permitted call. Replay puts recorded results here.
+ToolExecutor = Callable[
+    [ToolRegistry, ToolCall, ToolContext, float], Awaitable[ToolOutcome]
+]
+
+
 async def drive(
     state: RunState,
     config: AgentConfig,
@@ -113,6 +130,7 @@ async def drive(
     sink: EventSink,
     should_stop: Callable[[], bool] = lambda: False,
     retry: RetryPolicy | None = None,
+    execute: ToolExecutor | None = None,
 ) -> RunState:
     """Advance a running run until it finishes or has to wait.
 
@@ -120,6 +138,7 @@ async def drive(
     (`state.retry_at`) or when a human must decide (`waiting_approval`).
     """
     policy = retry or RetryPolicy()
+    run_tool = execute or _run_tool
     steps = tracing.StepTrace()
 
     async def emit(event: EventBase) -> None:
@@ -252,7 +271,13 @@ async def drive(
                 return True
         return await call_tool(call)
 
-    async def record_result(call: ToolCall, content: str, is_error: bool) -> None:
+    async def record_result(
+        call: ToolCall,
+        content: str,
+        is_error: bool,
+        error_class: str = "",
+        duration_ms: int | None = None,
+    ) -> None:
         await emit(
             ToolResulted(
                 run_id=state.run_id,
@@ -260,6 +285,8 @@ async def drive(
                 tool_call_id=call.id,
                 result={"content": content},
                 is_error=is_error,
+                error_class=error_class,
+                duration_ms=duration_ms,
             )
         )
 
@@ -301,9 +328,11 @@ async def drive(
                     return False
             await sink.claim_tool(intent, rerun=True)
 
+        started = time.perf_counter()
         with tracing.tool_call(call.name, call.id) as traced:
-            result = await _run_tool(tools, call, context, config.tool_timeout)
+            result = await run_tool(tools, call, context, config.tool_timeout)
             traced.outcome = result.kind
+        duration_ms = round((time.perf_counter() - started) * 1000)
         if result.kind == "retry":
             await retry_later("tool", "RetryableToolError", result.content)
             return True
@@ -315,7 +344,13 @@ async def drive(
             else:
                 await retry_later("tool", "ToolOutcomeUnknown", result.content)
             return True
-        await record_result(call, result.content, result.kind != "ok")
+        await record_result(
+            call,
+            result.content,
+            result.kind != "ok",
+            result.error_class,
+            duration_ms,
+        )
         return False
 
     if state.status is RunStatus.RUNNING and state.step_open:
@@ -353,11 +388,16 @@ async def drive(
                         messages=[_as_sent(message) for message in state.messages],
                         tools=offered,
                     )
+                    sent = request.model_dump(mode="json")
                     await emit(
                         LlmRequested(
                             run_id=run_id,
                             step_no=step_no,
-                            request=request.model_dump(mode="json"),
+                            request=sent,
+                            request_hash=canonical_hash(sent),
+                            provider=getattr(llm, "provider", ""),
+                            agent_hash=agent_hash(config),
+                            prompt_hash=canonical_hash(config.system or ""),
                         )
                     )
                 # After a crash or a retry the recorded request is sent unchanged.
@@ -416,6 +456,9 @@ async def drive(
                             tool_call_id=call.id,
                             arguments=_redacted(call.arguments),
                             tool_version=tool.schema_version if tool else "",
+                            side_effect=tool.side_effect.value if tool else "",
+                            idempotent=tool.idempotent if tool else False,
+                            reconcilable=bool(tool and tool.reconcile),
                         )
                     )
                 if await handle_call(call):
@@ -427,6 +470,12 @@ async def drive(
         steps.close(_step_outcome(state))
 
     return state
+
+
+def agent_hash(config: AgentConfig) -> str:
+    """Which version of the agent this is. Settings left at their default do
+    not count, so a new setting does not change old versions."""
+    return canonical_hash(config.model_dump(mode="json", exclude_defaults=True))
 
 
 def _step_outcome(state: RunState) -> str:
@@ -472,34 +521,32 @@ def _arguments_are_valid(tools: ToolRegistry, call: ToolCall) -> bool:
     return True
 
 
-@dataclass(frozen=True)
-class _ToolOutcome:
-    # ok / error: the model gets `content`. retry: it did not happen, try
-    # again. ambiguous: it may or may not have happened.
-    kind: Literal["ok", "error", "retry", "ambiguous"]
-    content: str
-
-
 async def _run_tool(
     tools: ToolRegistry, call: ToolCall, context: ToolContext, timeout: float
-) -> _ToolOutcome:
+) -> ToolOutcome:
     """A failing tool must not crash the run."""
     try:
         async with asyncio.timeout(timeout):
             content = await tools.execute(call.name, call.arguments, context)
-        return _ToolOutcome("ok", clean_result(content))
+        return ToolOutcome("ok", clean_result(content))
     except RetryableToolError as exc:
-        return _ToolOutcome("retry", str(exc))
+        return ToolOutcome("retry", str(exc), type(exc).__name__)
     except ToolError as exc:
-        return _ToolOutcome("error", clean_result(str(exc)))
+        return ToolOutcome("error", clean_result(str(exc)), type(exc).__name__)
     except TimeoutError:
-        return _ToolOutcome(
-            "ambiguous", f"Tool {call.name} timed out after {timeout}s"
+        return ToolOutcome(
+            "ambiguous",
+            f"Tool {call.name} timed out after {timeout}s",
+            "TimeoutError",
         )
-    except Exception:
+    except Exception as exc:
         # A bug in a tool. Log the details, but do not leak them to the model.
         logger.exception("Tool %s crashed", call.name)
-        return _ToolOutcome("ambiguous", f"Tool {call.name} failed unexpectedly")
+        return ToolOutcome(
+            "ambiguous",
+            f"Tool {call.name} failed unexpectedly",
+            type(exc).__name__,
+        )
 
 
 # --- In-memory execution (no database) ---------------------------------------

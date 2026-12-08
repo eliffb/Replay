@@ -22,6 +22,8 @@ _SIGNATURE = "thoughtSignature"
 
 
 class GeminiClient:
+    provider = "gemini"
+
     def __init__(
         self,
         api_key: str,

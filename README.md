@@ -142,6 +142,30 @@ Estimated cost (made-up prices, mock model) and recovery health:
 
 ![Dashboard: cost and health](docs/images/dashboard-cost-health.png)
 
+## Replay
+
+| Mode | Model | Tools | Command |
+|---|---|---|---|
+| Playback | recorded | recorded | `replay playback <run or file>` |
+| Re-execution | new version | recorded results | `replay rerun <run> --system "..."` |
+| Live | new version | real, writes need approval | `replay rerun <run> --live` |
+
+Playback drives the real agent loop on the recording, needs no network and fails
+at the first event that differs. A re-execution shows where behaviour changes:
+
+```
+First difference at line 1:
+- call echo {"text":"The app crashes when I press save."}
+- result The app crashes when I press save.
+- answer label: bug
++ answer label: question
+  end succeeded
+```
+
+`replay to-test <run> --agent-file examples/agents/triage.yaml` turns a run into
+a pytest regression test ([an example](tests/regression/)). Runs recorded before
+this feature cannot be replayed. See [ADR-009](docs/adr/009-replay-modes.md).
+
 ## Kill test
 
 `uv run pytest -m chaos -s` kills real worker processes 100 times at random

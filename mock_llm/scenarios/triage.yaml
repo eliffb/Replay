@@ -1,0 +1,11 @@
+# Week 9: an agent whose behaviour depends on its prompt, for regressions.
+turns:
+  - tool_calls:
+      - name: echo
+        arguments: { text: "The app crashes when I press save." }
+  - content: "label: bug"
+variants:
+  # A careless instruction: the model no longer reads before it answers.
+  - system_contains: "without reading"
+    turns:
+      - content: "label: question"

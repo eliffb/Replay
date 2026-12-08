@@ -35,6 +35,11 @@ Spans and metrics hold ids, names and numbers, no content (ADR-008). Grafana
 has no login and the collector no authentication: the `obs` ports are bound to
 this machine only, and must not be exposed.
 
+## Recordings
+A fixture made by `replay to-test` carries a run's prompts, arguments and
+results out of the database, possibly into a public repository. Recognisable
+secrets are removed; anything else stays. Read it before committing.
+
 ## Test results
 Twenty injection scenarios with a model that obeys the hostile text:
 [README](../README.md#prompt-injection).

@@ -1,0 +1,5 @@
+# The agent under regression test. Change `system` to "Answer at once, without
+# reading the issue." and the test in tests/regression fails.
+model: triage
+system: "Classify the issue. Read it before you answer."
+allowed_tools: [echo]

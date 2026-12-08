@@ -58,8 +58,17 @@ class Turn(_Strict):
     output_tokens: int = Field(default=20, ge=0)
 
 
+class Variant(_Strict):
+    """Another behaviour when the system prompt contains some text, to stand
+    in for a model that reacts to its instructions."""
+
+    system_contains: str = Field(min_length=1)
+    turns: list[Turn] = Field(min_length=1)
+
+
 class Scenario(_Strict):
     turns: list[Turn] = Field(min_length=1)
+    variants: list[Variant] = Field(default_factory=list)
     repeat_last: bool = False
     latency: Latency = Field(default_factory=Latency)
     errors: Errors = Field(default_factory=Errors)
@@ -119,11 +128,19 @@ def create_app(scenarios_dir: Path = SCENARIOS_DIR, seed: int | None = None) -> 
             await asyncio.sleep(errors.timeout_s)
             raise HTTPException(504, "Injected timeout")
 
+        turns = next(
+            (
+                variant.turns
+                for variant in scenario.variants
+                if variant.system_contains in (request.system or "")
+            ),
+            scenario.turns,
+        )
         index = sum(1 for m in request.messages if m.role == "assistant")
-        if index < len(scenario.turns):
-            turn = scenario.turns[index]
+        if index < len(turns):
+            turn = turns[index]
         elif scenario.repeat_last:
-            turn = scenario.turns[-1]
+            turn = turns[-1]
         else:
             raise HTTPException(400, f"Scenario has no turn {index + 1}")
 
