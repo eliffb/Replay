@@ -1,0 +1,28 @@
+[00:00] starting a fresh stack
+[00:30] load: 2 new runs a second
+[00:38] kill -9 one of two workers (3 tool calls not yet recorded)
+[00:46] the worker is back
+[00:56] kill -9 every worker (3 tool calls not yet recorded)
+[01:05] the workers are back
+[01:15] kill redis for 10s
+[01:26] redis is back
+[01:36] kill postgres for 8s
+[01:45] postgres is back
+[01:56] kill mock-llm for 10s
+[02:06] mock-llm is back
+[02:16] add 3000 ms to llm for 10s
+[02:26] llm is fast again
+[02:36] add 100 ms to postgres for 15s
+[02:51] postgres is fast again
+[03:01] load stopped: 269 accepted, 2 refused
+[03:01] waiting: 5 runs not finished
+[03:07] side effects that happened: 87 fake_payment, 88 fake_email
+[03:07] runs: 264 succeeded, 5 waiting_approval
+[03:07] runs taken over from a dead worker: 12, retries: 54
+[03:07] PASS  I5  no accepted run is lost
+[03:07] PASS  I5  every run ended or asks a person
+[03:07] PASS      no run was given up
+[03:07] PASS  I1  histories are whole and match the state
+[03:07] PASS  I2  no side effect happened twice
+[03:07] PASS  I2  records and effects agree
+[03:07] PASS  I7  nothing is stuck in the outbox

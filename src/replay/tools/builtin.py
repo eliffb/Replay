@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Mapping
 from pathlib import Path
 
-from replay.faults import crash_point
+from replay.faults import crash_point, slow_point
 from replay.tools.registry import (
     SideEffect,
     Tool,
@@ -112,6 +112,7 @@ def fake_payment_tool(ledger: Path) -> Tool:
             _record_effect, ledger, context.idempotency_key, receipt
         )
         crash_point("after:side-effect")
+        await slow_point("after:side-effect")
         return receipt
 
     async def reconcile(
@@ -141,6 +142,7 @@ def fake_email_tool(ledger: Path) -> Tool:
             _record_effect, ledger, context.idempotency_key, str(arguments["to"])
         )
         crash_point("after:side-effect")
+        await slow_point("after:side-effect")
         return f"sent to {arguments['to']}"
 
     return Tool(

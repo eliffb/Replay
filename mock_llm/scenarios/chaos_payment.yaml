@@ -1,0 +1,13 @@
+# Week 11 chaos test: a slow model that sometimes refuses or fails.
+turns:
+  - tool_calls:
+      - name: fake_payment
+        arguments: { amount: "42" }
+  - content: "done"
+latency:
+  distribution: lognormal
+  ms: 300
+  sigma: 0.5
+errors:
+  rate_429: 0.03
+  rate_500: 0.03

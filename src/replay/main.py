@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from replay.config import APP_NAME
 from replay.logging import setup_logging
 from replay.obs.setup import setup_telemetry
+from replay.panel import router as panel_router
 from replay.routes import close_pool, router
 
 setup_logging()
@@ -24,6 +25,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title=APP_NAME, lifespan=lifespan)
 
 app.include_router(router)
+app.include_router(panel_router)
 
 
 @app.get("/healthz")

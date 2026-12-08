@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Run {{ run.id }}{% endblock %}
+{% block body %}
+<h1><code>{{ run.id }}</code></h1>
+<p><span class="status {{ state.status.value }}">{{ state.status.value }}</span>
+ · model {{ run.agent_def.get("model") }} · {{ state.step_no }} steps
+ · {{ state.total_tokens }} tokens</p>
+{% if state.output %}<pre>{{ state.output }}</pre>{% endif %}
+{% if state.error_class %}<p class="failed">{{ state.error_class }}</p>{% endif %}
+{% for question in waiting %}
+<p class="waiting_approval">Waiting for a person: {{ question.tool }} ({{ question.reason }}).
+Answer with <code>replay approvals approve {{ run.id }}</code>, <code>reject</code> or <code>done</code>.</p>
+{% endfor %}
+
+<h2>What the agent did</h2>
+<pre>{{ did | join("\n") }}</pre>
+
+<h2>Timeline</h2>
+<table>
+<tr><th>#</th><th>After</th><th>Step</th><th>Event</th></tr>
+{% for step in steps %}
+<tr>
+  <td>{{ step.seq }}</td>
+  <td>{{ "%.2f"|format(step.after) }} s</td>
+  <td>{{ step.step }}</td>
+  <td><details><summary>{{ step.type }}</summary><pre>{{ step.details }}</pre></details></td>
+</tr>
+{% endfor %}
+</table>
+
+<h2>Compare with another run</h2>
+<form action="/panel/diff" method="get">
+  <input type="hidden" name="old" value="{{ run.id }}">
+  <select name="new">
+  {% for other in others %}
+    <option value="{{ other.id }}">{{ other.created_at.strftime("%H:%M:%S") }} {{ other.agent_def.get("model") }} {{ other.status }} {{ other.id }}</option>
+  {% endfor %}
+  </select>
+  <button>Show the difference</button>
+</form>
+{% endblock %}

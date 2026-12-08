@@ -40,6 +40,17 @@ A fixture made by `replay to-test` carries a run's prompts, arguments and
 results out of the database, possibly into a public repository. Recognisable
 secrets are removed; anything else stays. Read it before committing.
 
+## The API and the panel
+Neither has authentication: whoever reaches them can read every run, create
+runs, answer approvals and requeue dead runs. Keep them on this machine.
+
+The panel shows text written by users, models and tools. It is escaped, the
+page may load and run no script, and recognisable secrets are removed from what
+is shown; other secrets in a prompt or a result are visible. It changes nothing.
+
+`REPLAY_CRASH_AT` and `REPLAY_SLOW_AT` make a process die or stall on purpose.
+They are for tests: whoever sets a worker's environment controls it anyway.
+
 ## Test results
 Twenty injection scenarios with a model that obeys the hostile text:
 [README](../README.md#prompt-injection).

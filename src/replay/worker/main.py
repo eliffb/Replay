@@ -128,7 +128,11 @@ async def run_worker(once: bool = False, concurrency: int | None = None) -> None
                     return
                 redis = aioredis.Redis.from_url(redis_url())
                 try:
-                    await serve_all(workers, redis, stop.is_set)
+                    # How long a dead consumer's message stays with it.
+                    idle = float(env("REPLAY_CLAIM_IDLE_SECONDS", "60"))
+                    await serve_all(
+                        workers, redis, stop.is_set, claim_idle_ms=int(idle * 1000)
+                    )
                 finally:
                     await redis.aclose()
             finally:

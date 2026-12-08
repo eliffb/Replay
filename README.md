@@ -62,8 +62,30 @@ The same is available as `GET`/`POST /runs/{id}/approvals`. The API has no
 authentication: keep it local. See the
 [threat model](docs/threat-model.md).
 
-`.env.example` lists the settings; the API (`uvicorn replay.main:app`) needs a
-`.env` copied from it.
+`.env.example` lists the settings.
+
+## SDK and panel
+
+```python
+from replay.sdk import ReplayClient
+
+with ReplayClient("http://localhost:8000") as client:   # uvicorn replay.main:app
+    run_id = client.start_run("say hello", {"model": "single_tool"})
+    run = client.wait(run_id)          # ended, or waiting for a person
+    print(run.status, client.state(run_id).output)
+    client.replay(run_id, mode="playback")
+```
+
+The CLI uses the same client; without `REPLAY_API_URL` it runs the API inside
+itself. [examples/issue_triage](examples/issue_triage/agent.py) is a small agent
+built on it: it labels made-up issues and asks before it comments on one.
+
+The API also serves a read-only panel at `/panel`: runs, the timeline of one,
+and the difference between two.
+
+![A run in the panel](docs/images/panel-run.png)
+
+![The difference between two runs](docs/images/panel-diff.png)
 
 ## MCP tools
 
@@ -218,6 +240,41 @@ uv run python loadtests/bench.py down
 Raw results, profiles and the environment are in
 [loadtests/results/](loadtests/results/). "Before" is commit `cd85ff1` plus the
 `bench` mock scenario.
+
+## Chaos test
+
+```bash
+uv run python chaos/run.py     # about 4 minutes; exit code 0 if all hold
+```
+
+While new runs arrive, it kills workers (inside the moment between a side effect
+and its record), Redis, Postgres and the model, and slows the network down. Then
+it checks what must still hold, against the database and the files that stand
+for the outside world. [The last full run](chaos/last-run.txt):
+
+```
+side effects that happened: 87 fake_payment, 88 fake_email
+runs: 264 succeeded, 5 waiting_approval
+runs taken over from a dead worker: 12, retries: 54
+PASS  I5  no accepted run is lost
+PASS  I5  every run ended or asks a person
+PASS      no run was given up
+PASS  I1  histories are whole and match the state
+PASS  I2  no side effect happened twice
+PASS  I2  records and effects agree
+PASS  I7  nothing is stuck in the outbox
+```
+
+The runs left waiting were sending an e-mail when their worker died: nobody can
+know whether it went out, so a person is asked instead of sending it again.
+Workers and the publisher stop when they lose the database; the test relies on
+Docker to restart them. Leases and message claiming are shortened to 10 and 15
+seconds here.
+
+![A chaos run: the terminal kills a worker, Redis and the model while the panel lists the runs, ending with seven passing checks](docs/images/chaos-demo.gif)
+
+A shorter run (one worker, Redis and the model), sped up: the terminal on the
+left, the run list at `/panel` on the right.
 
 ## Kill test
 

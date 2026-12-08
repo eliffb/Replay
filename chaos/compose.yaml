@@ -1,0 +1,106 @@
+# A throwaway stack for the chaos test; use chaos/run.py. The workers reach
+# Postgres, Redis and the model through Toxiproxy, which can slow them down.
+name: replay-chaos
+
+x-app: &app
+  image: replay-chaos:current
+  build: ..
+
+x-env: &env
+  APP_ENV: chaos
+  DATABASE_URL: postgresql://replay:replay_chaos@postgres:5432/replay
+  REDIS_URL: redis://redis:6379/0
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: replay
+      POSTGRES_USER: replay
+      POSTGRES_PASSWORD: replay_chaos
+    ports:
+      - "127.0.0.1:55433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U replay -d replay"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host=0.0.0.0", "-config=/toxiproxy.json"]
+    volumes:
+      - ./toxiproxy.json:/toxiproxy.json:ro
+    ports:
+      - "127.0.0.1:18474:8474"
+
+  migrate:
+    <<: *app
+    environment: *env
+    command: ["replay", "db", "migrate"]
+    profiles: [tools]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  mock-llm:
+    <<: *app
+    command: ["uvicorn", "mock_llm.server:app", "--host", "0.0.0.0",
+              "--port", "8001", "--no-access-log"]
+    environment:
+      MOCK_SEED: "7"
+
+  api:
+    <<: *app
+    environment: *env
+    command: ["uvicorn", "replay.main:app", "--host", "0.0.0.0",
+              "--port", "8000", "--no-access-log"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  # Publisher and workers stop when they lose the database; something has to
+  # start them again. Here that is Docker's restart policy.
+  publisher:
+    <<: *app
+    environment: *env
+    command: ["replay", "publisher"]
+    restart: unless-stopped
+
+  worker:
+    <<: *app
+    command: ["replay", "worker"]
+    restart: unless-stopped
+    deploy:
+      replicas: 2
+    environment:
+      DATABASE_URL: postgresql://replay:replay_chaos@toxiproxy:15432/replay
+      REDIS_URL: redis://toxiproxy:16379/0
+      LLM_BASE_URL: http://toxiproxy:18001
+      REPLAY_SANDBOX: /sandbox
+      REPLAY_CONCURRENCY: "4"
+      # Short, so that a dead worker's runs come back within the test.
+      REPLAY_LEASE_SECONDS: "10"
+      REPLAY_CLAIM_IDLE_SECONDS: "15"
+      # Hold the dangerous moment open: effect done, result not yet recorded.
+      REPLAY_SLOW_AT: after:side-effect
+      REPLAY_SLOW_SECONDS: "1.5"
+    volumes:
+      - sandbox:/sandbox
+
+volumes:
+  sandbox:

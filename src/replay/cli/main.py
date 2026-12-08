@@ -1,7 +1,15 @@
-"""The `replay` command line. Reads the database directly (SDK: week 11)."""
+"""The `replay` command line, built on the SDK.
+
+With REPLAY_API_URL it talks to that API; without it the same API runs inside
+the command, against DATABASE_URL. `db`, `worker` and `publisher` are the
+engine itself and always use the database directly.
+"""
 
 import asyncio
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -9,49 +17,32 @@ import httpx
 import psycopg
 import typer
 
-from replay.clock import SystemClock
 from replay.core.fold import InvalidEventError
 from replay.events import ApprovalChoice
-from replay.idgen import SystemIdGen
-from replay.llm.client import LLMClient
-from replay.llm.gemini import GeminiClient
-from replay.llm.mock import MockClient
 from replay.logging import setup_logging
 from replay.migrate import MigrationError, apply_migrations
 from replay.obs.setup import setup_telemetry
 from replay.queue.publisher import run_publisher
-from replay.replay.diff import compare
 from replay.replay.playback import DivergenceError, play_back
 from replay.replay.recording import (
     Recording,
     RecordingError,
-    load_recording,
     read_recording,
     with_agent_file,
 )
-from replay.replay.reexecute import Reexecution, reexecute
 from replay.replay.to_test import write_test
-from replay.settings import database_url, env
-from replay.store import approvals, dead_letters, tool_executions
-from replay.store.events import RunNotFoundError
-from replay.store.runs import (
-    ApprovalError,
-    NotDeadError,
-    create_run,
-    decide_approval,
-    get_run,
-    list_runs,
-    load_events,
-    load_state,
-    requeue,
-)
-from replay.tools.builtin import default_registry
-from replay.tools.mcp import load_config, register_mcp_tools
+from replay.sdk import ApiError, NotFoundError, ReplayClient
+from replay.settings import database_url
 from replay.tools.registry import SideEffect
 from replay.worker.agent_loop import AgentConfig
 from replay.worker.main import run_worker
 
-app = typer.Typer(help="Durable, replayable AI agent runs.", no_args_is_help=True)
+app = typer.Typer(
+    help="Durable, replayable AI agent runs.",
+    no_args_is_help=True,
+    # Plain tracebacks: the boxed ones bury the error among lines of source.
+    pretty_exceptions_enable=False,
+)
 runs_app = typer.Typer(help="Create and inspect runs.", no_args_is_help=True)
 db_app = typer.Typer(help="Database maintenance.", no_args_is_help=True)
 app.add_typer(runs_app, name="runs")
@@ -67,20 +58,36 @@ _TOOLS = typer.Option(
 )
 
 
-def _connect() -> psycopg.Connection:
-    return psycopg.connect(database_url(), autocommit=True)
-
-
-def _not_found(run_id: UUID) -> typer.Exit:
-    typer.echo(f"Run not found: {run_id}", err=True)
+def _fail(message: str) -> typer.Exit:
+    typer.echo(message, err=True)
     return typer.Exit(code=1)
+
+
+@contextmanager
+def _api(run_id: UUID | None = None) -> Iterator[ReplayClient]:
+    """A client; what goes wrong becomes a message and exit code 1."""
+    try:
+        with ReplayClient.from_env() as client:
+            yield client
+    except NotFoundError:
+        raise _fail(f"Run not found: {run_id}") from None
+    except (ApiError, RecordingError) as exc:
+        raise _fail(str(exc)) from None
+    except InvalidEventError as exc:
+        raise _fail(f"Unreadable history: {exc}") from None
+    except httpx.HTTPError as exc:
+        raise _fail(f"Cannot reach the API: {exc}") from None
+
+
+def _time(value: str) -> str:
+    return f"{datetime.fromisoformat(value):%Y-%m-%d %H:%M:%S %Z}"
 
 
 @db_app.command("migrate")
 def migrate() -> None:
     """Apply new SQL migrations."""
     try:
-        with _connect() as conn:
+        with psycopg.connect(database_url(), autocommit=True) as conn:
             names = apply_migrations(conn)
     except MigrationError as exc:
         typer.echo(str(exc), err=True)
@@ -127,7 +134,6 @@ def create(
     agent_file: Path | None = _AGENT_FILE,
 ) -> None:
     """Queue a new run."""
-    run_id = SystemIdGen().new_id()
     try:
         config = AgentConfig.model_validate(
             {
@@ -144,65 +150,48 @@ def create(
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from None
     setup_telemetry("replay-cli")
-    with _connect() as conn:
-        create_run(
-            conn,
-            run_id,
-            config.model_dump(mode="json"),
-            {"prompt": prompt},
-            SystemClock().now(),
-        )
-    typer.echo(run_id)
+    with _api() as client:
+        typer.echo(client.start_run(prompt, config))
 
 
 @runs_app.command("list")
-def list_command(limit: int = typer.Option(20, min=1)) -> None:
+def list_command(limit: int = typer.Option(20, min=1, max=500)) -> None:
     """Newest runs first."""
-    with _connect() as conn:
-        rows = list_runs(conn, limit)
+    with _api() as client:
+        rows = client.list_runs(limit)
     for row in rows:
         created = row.created_at.strftime("%Y-%m-%d %H:%M:%S")
-        typer.echo(f"{row.id}  {row.status:<16}  events={row.last_seq:<4} {created}")
+        typer.echo(
+            f"{row.id}  {row.status.value:<16}  events={row.last_seq:<4} {created}"
+        )
 
 
 @runs_app.command("show")
 def show(run_id: UUID) -> None:
     """Current state of one run, rebuilt from its events."""
-    try:
-        with _connect() as conn:
-            row = get_run(conn, run_id)
-            state = load_state(conn, run_id)
-            tool_calls = tool_executions.statuses(conn, run_id)
-    except RunNotFoundError:
-        raise _not_found(run_id) from None
-    except InvalidEventError as exc:
-        typer.echo(f"Unreadable history: {exc}", err=True)
-        raise typer.Exit(code=1) from None
-    typer.echo(f"id:      {row.id}")
+    with _api(run_id) as client:
+        run = client.get_run(run_id)
+        state = client.state(run_id)
+    typer.echo(f"id:      {run.id}")
     typer.echo(f"status:  {state.status.value}")
-    typer.echo(f"model:   {row.agent_def.get('model')}")
+    typer.echo(f"model:   {run.agent_def.get('model')}")
     typer.echo(f"steps:   {state.step_no}")
     typer.echo(f"tokens:  {state.total_tokens}")
     typer.echo(f"output:  {state.output}")
     typer.echo(f"error:   {state.error_class}")
     if state.retry_at is not None:
         typer.echo(f"retry:   attempt {state.attempts + 1} at {state.retry_at}")
-    for tool, status, attempt in tool_calls:
-        typer.echo(f"tool:    {tool:<20} {status:<10} attempts={attempt}")
+    for call in state.tool_calls:
+        typer.echo(
+            f"tool:    {call.tool:<20} {call.status:<10} attempts={call.attempt}"
+        )
 
 
 @app.command()
 def events(run_id: UUID) -> None:
     """The event history of one run."""
-    try:
-        with _connect() as conn:
-            get_run(conn, run_id)
-            history = load_events(conn, run_id)
-    except RunNotFoundError:
-        raise _not_found(run_id) from None
-    except InvalidEventError as exc:
-        typer.echo(f"Unreadable history: {exc}", err=True)
-        raise typer.Exit(code=1) from None
+    with _api(run_id) as client:
+        history = client.events(run_id)
     for seq, event in enumerate(history, start=1):
         details = event.model_dump(
             mode="json",
@@ -215,15 +204,14 @@ def events(run_id: UUID) -> None:
 
 
 @dlq_app.command("list")
-def dlq_list(limit: int = typer.Option(50, min=1)) -> None:
+def dlq_list(limit: int = typer.Option(50, min=1, max=500)) -> None:
     """Dead runs and why they died."""
-    with _connect() as conn:
-        letters = dead_letters.open_letters(conn, limit)
+    with _api() as client:
+        letters = client.dead_letters(limit)
     for letter in letters:
-        died = letter.created_at.strftime("%Y-%m-%d %H:%M:%S")
         typer.echo(
-            f"{letter.run_id}  {died}  {letter.error_class}: "
-            f"{letter.error_message[:100]}"
+            f"{letter['run_id']}  {_time(letter['created_at'])}  "
+            f"{letter['error_class']}: {letter['error_message'][:100]}"
         )
     if not letters:
         typer.echo("The dead letter queue is empty.")
@@ -232,53 +220,30 @@ def dlq_list(limit: int = typer.Option(50, min=1)) -> None:
 @dlq_app.command("requeue")
 def dlq_requeue(run_id: UUID) -> None:
     """Give a dead run another chance."""
-    try:
-        with _connect() as conn:
-            requeue(conn, run_id, SystemClock().now())
-    except RunNotFoundError:
-        raise _not_found(run_id) from None
-    except NotDeadError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(code=1) from None
+    with _api(run_id) as client:
+        client.requeue(run_id)
     typer.echo(f"Requeued {run_id}")
 
 
 @approvals_app.command("list")
-def approvals_list(limit: int = typer.Option(50, min=1)) -> None:
+def approvals_list(limit: int = typer.Option(50, min=1, max=500)) -> None:
     """Open questions, oldest first."""
-    with _connect() as conn:
-        waiting = approvals.pending(conn, limit=limit)
+    with _api() as client:
+        waiting = client.approvals(limit=limit)
     for question in waiting:
-        typer.echo(f"{question.run_id}  {question.kind}")
-        typer.echo(f"  {question.tool} {json.dumps(question.arguments)}")
-        typer.echo(f"  why: {question.reason}")
-        if question.expires_at is not None:
-            typer.echo(f"  expires: {question.expires_at:%Y-%m-%d %H:%M:%S %Z}")
+        typer.echo(f"{question['run_id']}  {question['kind']}")
+        typer.echo(f"  {question['tool']} {json.dumps(question['arguments'])}")
+        typer.echo(f"  why: {question['reason']}")
+        if question["expires_at"] is not None:
+            typer.echo(f"  expires: {_time(question['expires_at'])}")
     if not waiting:
         typer.echo("Nothing is waiting for approval.")
 
 
 def _answer(run_id: UUID, decision: ApprovalChoice, by: str, comment: str) -> None:
     setup_telemetry("replay-cli")
-    try:
-        with _connect() as conn:
-            waiting = approvals.pending(conn, run_id)
-            if not waiting:
-                raise ApprovalError(f"Run {run_id} is not waiting for approval")
-            decide_approval(
-                conn,
-                run_id,
-                waiting[0].tool_call_id,
-                decision,
-                by,
-                SystemClock().now(),
-                comment,
-            )
-    except RunNotFoundError:
-        raise _not_found(run_id) from None
-    except ApprovalError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(code=1) from None
+    with _api(run_id) as client:
+        client.decide(run_id, decision, by, comment)
     typer.echo(f"{decision}: {run_id}")
 
 
@@ -309,13 +274,11 @@ def _recording(source: str) -> Recording:
     try:
         if source.endswith(".json"):
             return read_recording(Path(source))
-        with _connect() as conn:
-            return load_recording(conn, UUID(source))
-    except RunNotFoundError:
-        raise _not_found(UUID(source)) from None
-    except (OSError, ValueError, InvalidEventError, RecordingError) as exc:
-        typer.echo(f"Cannot read {source}: {exc}", err=True)
-        raise typer.Exit(code=1) from None
+        run_id = UUID(source)
+    except (OSError, ValueError) as exc:
+        raise _fail(f"Cannot read {source}: {exc}") from None
+    with _api(run_id) as client:
+        return client.recording(run_id)
 
 
 @app.command()
@@ -325,27 +288,10 @@ def playback(source: str) -> None:
     try:
         state = asyncio.run(play_back(recording))
     except (DivergenceError, RecordingError) as exc:
-        typer.echo(f"Diverged: {exc}", err=True)
-        raise typer.Exit(code=1) from None
+        raise _fail(f"Diverged: {exc}") from None
     typer.echo(f"Identical: {len(recording.events)} events")
     typer.echo(f"status:  {state.status.value}")
     typer.echo(f"output:  {state.output}")
-
-
-async def _reexecute(recording: Recording, config: AgentConfig) -> Reexecution:
-    # The same provider and tool declarations a worker would use.
-    tools = default_registry(Path(env("REPLAY_SANDBOX", ".sandbox")), {})
-    if mcp_config := env("REPLAY_MCP_CONFIG", ""):
-        await register_mcp_tools(tools, load_config(Path(mcp_config)))
-    gemini = env("LLM_PROVIDER", "mock") == "gemini"
-    base_url = "" if gemini else env("LLM_BASE_URL", "http://localhost:8001")
-    async with httpx.AsyncClient(base_url=base_url) as http:
-        llm: LLMClient = (
-            GeminiClient(env("GEMINI_API_KEY", ""), http, SystemIdGen())
-            if gemini
-            else MockClient(http)
-        )
-        return await reexecute(recording, llm, config, tools)
 
 
 @app.command()
@@ -376,32 +322,18 @@ def rerun(
             else AgentConfig.model_validate(definition)
         )
     except (ValueError, OSError) as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(code=1) from None
+        raise _fail(str(exc)) from None
 
     if live:
-        # Anything that writes waits for a person, whatever the original said.
-        risks = {*config.approval_risks, SideEffect.WRITE, SideEffect.DESTRUCTIVE}
-        config = config.model_copy(update={"approval_risks": sorted(risks)})
-        new_id = SystemIdGen().new_id()
         setup_telemetry("replay-cli")
-        with _connect() as conn:
-            create_run(
-                conn,
-                new_id,
-                config.model_dump(mode="json"),
-                recording.created.input,
-                SystemClock().now(),
-            )
-        typer.echo(new_id)
+        with _api() as client:
+            typer.echo(client.replay(recording, "live", config).run_id)
         return
 
-    try:
-        result = asyncio.run(_reexecute(recording, config))
-    except RecordingError as exc:
-        typer.echo(str(exc), err=True)
-        raise typer.Exit(code=1) from None
-    typer.echo(compare(recording.events, result.events).render())
+    with _api() as client:
+        result = client.replay(recording, "reexecute", config)
+    assert result.diff is not None
+    typer.echo(result.diff.render())
     if result.stopped:
         typer.echo(f"Stopped: {result.stopped}")
 

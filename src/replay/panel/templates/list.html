@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block head %}<meta http-equiv="refresh" content="3">{% endblock %}
+{% block body %}
+<h1>Runs</h1>
+<table>
+<tr><th>Run</th><th>Status</th><th>Model</th><th>Events</th><th>Created (UTC)</th></tr>
+{% for run in runs %}
+<tr>
+  <td><a href="/panel/runs/{{ run.id }}"><code>{{ run.id }}</code></a></td>
+  <td class="status {{ run.status }}">{{ run.status }}</td>
+  <td>{{ run.agent_def.get("model") }}</td>
+  <td>{{ run.last_seq }}</td>
+  <td>{{ run.created_at.strftime("%Y-%m-%d %H:%M:%S") }}</td>
+</tr>
+{% else %}
+<tr><td colspan="5">No runs yet.</td></tr>
+{% endfor %}
+</table>
+{% endblock %}

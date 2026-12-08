@@ -14,8 +14,6 @@ def test_create_and_read_a_run(
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("DATABASE_URL", fresh_database_url)
     main = importlib.import_module("replay.main")
-    routes = importlib.import_module("replay.routes")
-    monkeypatch.setattr(routes, "DATABASE_URL", fresh_database_url)
     client = TestClient(main.app)
 
     body = {"agent_def": {"model": "single_tool"}, "input": {"prompt": "hi"}}
@@ -38,7 +36,6 @@ def test_requests_share_connections_and_survive_losing_one(
     monkeypatch.setenv("DATABASE_URL", fresh_database_url)
     monkeypatch.setenv("REPLAY_API_POOL", "1")
     routes = importlib.import_module("replay.routes")
-    monkeypatch.setattr(routes, "DATABASE_URL", fresh_database_url)
 
     def backend() -> int:
         with routes.connection() as conn:

@@ -110,8 +110,6 @@ def test_answering_through_the_api(
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("DATABASE_URL", fresh_database_url)
     main = importlib.import_module("replay.main")
-    routes = importlib.import_module("replay.routes")
-    monkeypatch.setattr(routes, "DATABASE_URL", fresh_database_url)
     # The API stamps answers with the real clock, so the question must not
     # have expired by then.
     _payment_run(conn, approval_timeout_seconds=10**9)

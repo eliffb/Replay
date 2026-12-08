@@ -1,0 +1,22 @@
+[
+  {
+    "number": 1,
+    "title": "App crashes when saving",
+    "body": "Pressing Save closes the app. It happens every time since version 2.3."
+  },
+  {
+    "number": 2,
+    "title": "Dark mode, please",
+    "body": "It would be great to have a dark theme for working at night."
+  },
+  {
+    "number": 3,
+    "title": "How do I export my data?",
+    "body": "I looked through the menus and could not find an export option."
+  },
+  {
+    "number": 4,
+    "title": "It does not work",
+    "body": "Nothing works."
+  }
+]

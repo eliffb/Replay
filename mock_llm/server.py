@@ -10,11 +10,11 @@ import math
 import os
 import random
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
 import yaml
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from replay.llm.types import LLMRequest, LLMResponse, ToolCall, Usage
 
@@ -59,11 +59,25 @@ class Turn(_Strict):
 
 
 class Variant(_Strict):
-    """Another behaviour when the system prompt contains some text, to stand
-    in for a model that reacts to its instructions."""
+    """Another behaviour when the system prompt or the first user message
+    contains some text, to stand in for a model that reacts to what it reads."""
 
-    system_contains: str = Field(min_length=1)
+    system_contains: str | None = Field(default=None, min_length=1)
+    user_contains: str | None = Field(default=None, min_length=1)
     turns: list[Turn] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def needs_a_condition(self) -> Self:
+        if self.system_contains is None and self.user_contains is None:
+            raise ValueError("A variant needs system_contains or user_contains")
+        return self
+
+    def matches(self, request: LLMRequest) -> bool:
+        asked = next((m.content for m in request.messages if m.role == "user"), "")
+        return (
+            self.system_contains is None
+            or self.system_contains in (request.system or "")
+        ) and (self.user_contains is None or self.user_contains in (asked or ""))
 
 
 class Scenario(_Strict):
@@ -129,11 +143,7 @@ def create_app(scenarios_dir: Path = SCENARIOS_DIR, seed: int | None = None) -> 
             raise HTTPException(504, "Injected timeout")
 
         turns = next(
-            (
-                variant.turns
-                for variant in scenario.variants
-                if variant.system_contains in (request.system or "")
-            ),
+            (v.turns for v in scenario.variants if v.matches(request)),
             scenario.turns,
         )
         index = sum(1 for m in request.messages if m.role == "assistant")

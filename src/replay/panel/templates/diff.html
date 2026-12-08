@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Difference{% endblock %}
+{% block body %}
+<h1>Difference</h1>
+<p><span class="old">- <a href="/panel/runs/{{ old }}"><code>{{ old }}</code></a></span><br>
+<span class="new">+ <a href="/panel/runs/{{ new }}"><code>{{ new }}</code></a></span></p>
+<pre>{% for line in lines %}
+<span class="{{ 'old' if line.startswith('- ') else 'new' if line.startswith('+ ') else '' }}">{{ line }}</span>
+{% endfor %}</pre>
+{% endblock %}

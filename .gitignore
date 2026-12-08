@@ -22,3 +22,6 @@ htmlcov/
 
 # Tool sandbox of the local worker
 .sandbox/
+
+# Screen recordings (large; only the GIF made from one is committed)
+*.mp4

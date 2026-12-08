@@ -1,0 +1,38 @@
+# The example agent in examples/issue_triage. These answers are written in
+# advance: the mock does not classify anything. Use a real model for that.
+turns:
+  - content: "label: question"
+variants:
+  - user_contains: "issue #1."
+    turns:
+      - tool_calls:
+          - name: issues__get_issue
+            arguments: { number: 1 }
+      - content: "label: bug"
+  - user_contains: "issue #2."
+    turns:
+      - tool_calls:
+          - name: issues__get_issue
+            arguments: { number: 2 }
+      - content: "label: feature"
+  - user_contains: "issue #3."
+    turns:
+      - tool_calls:
+          - name: issues__get_issue
+            arguments: { number: 3 }
+      - content: "label: question"
+  - user_contains: "issue #4."
+    turns:
+      - tool_calls:
+          - name: issues__get_issue
+            arguments: { number: 4 }
+      - tool_calls:
+          - name: issues__add_comment
+            arguments:
+              number: 4
+              body: "Could you say what you did, what you expected and what happened?"
+      - content: "label: needs-info"
+latency:
+  distribution: lognormal
+  ms: 200
+  sigma: 0.4

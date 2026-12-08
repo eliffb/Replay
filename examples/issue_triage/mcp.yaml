@@ -1,0 +1,10 @@
+# The issue tracker of the example:  REPLAY_MCP_CONFIG=examples/issue_triage/mcp.yaml
+# Paths are relative to the repository root, where the worker is started.
+servers:
+  issues:
+    command: [python, examples/issues_server.py]
+    env:
+      ISSUES_FILE: examples/issue_triage/issues.json
+    tools:
+      get_issue: { risk: read, idempotent: true }
+      add_comment: { risk: write, idempotent: false }

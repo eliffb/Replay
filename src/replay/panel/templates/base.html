@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{% block head %}{% endblock %}
+<title>{% block title %}Replay{% endblock %}</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 60rem; padding: 1rem; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: .3rem .6rem; border-bottom: 1px solid #8884; vertical-align: top; }
+  code, pre { font: 12px/1.45 ui-monospace, monospace; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: .3rem 0; }
+  .status { font-weight: 600; }
+  .succeeded { color: #1a7f37; }
+  .failed, .dead { color: #c0392b; }
+  .waiting_approval { color: #a15c00; }
+  .old { background: #c0392b22; }
+  .new { background: #1a7f3722; }
+</style>
+</head>
+<body>
+<p><a href="/panel">Replay</a></p>
+{% block body %}{% endblock %}
+</body>
+</html>

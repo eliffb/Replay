@@ -4,17 +4,17 @@ from dataclasses import asdict
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
 from replay.clock import SystemClock
-from replay.config import DATABASE_URL
+from replay.core.fold import InvalidEventError
 from replay.events import ApprovalChoice
 from replay.idgen import SystemIdGen
-from replay.settings import env
+from replay.settings import database_url, env
 from replay.state_machine import RunStatus
-from replay.store import approvals, runs
+from replay.store import approvals, dead_letters, runs, tool_executions
 from replay.store.events import RunNotFoundError
 from replay.worker.agent_loop import AgentConfig
 
@@ -31,11 +31,12 @@ def connection() -> AbstractContextManager[psycopg.Connection]:
     Postgres process and a password check; under load that was the bottleneck.
     """
     global _pool
+    url = database_url()
     with _pool_lock:
-        if _pool is None or _pool.conninfo != DATABASE_URL:
+        if _pool is None or _pool.conninfo != url:
             close_pool()
             _pool = ConnectionPool(
-                DATABASE_URL,
+                url,
                 min_size=1,
                 max_size=int(env("REPLAY_API_POOL", "10")),
                 kwargs={"autocommit": True},
@@ -67,9 +68,6 @@ class CreateRunRequest(BaseModel):
 
 @router.post("/runs", status_code=201)
 def create_run(request: CreateRunRequest) -> dict[str, str]:
-    if DATABASE_URL is None:
-        raise HTTPException(status_code=500, detail="DATABASE_URL is not configured")
-
     run_id = id_gen.new_id()
     now = clock.now()
 
@@ -92,11 +90,73 @@ def create_run(request: CreateRunRequest) -> dict[str, str]:
         ) from exc
 
 
+_LIMIT = Query(default=20, ge=1, le=500)
+
+
+@router.get("/runs")
+def list_runs(limit: int = _LIMIT) -> list[dict[str, object]]:
+    """Newest first."""
+    with connection() as conn:
+        return [asdict(row) for row in runs.list_runs(conn, limit)]
+
+
+@router.get("/runs/{run_id}/state")
+def get_state(run_id: UUID) -> dict[str, object]:
+    """The state rebuilt from the events, and the tool calls."""
+    with connection() as conn:
+        try:
+            runs.get_run(conn, run_id)
+            state = runs.load_state(conn, run_id)
+        except RunNotFoundError:
+            raise HTTPException(status_code=404, detail="Run not found") from None
+        except InvalidEventError as exc:
+            raise HTTPException(
+                status_code=409, detail=f"Unreadable history: {exc}"
+            ) from None
+        calls = tool_executions.statuses(conn, run_id)
+    return {
+        "status": state.status.value,
+        "step_no": state.step_no,
+        "total_tokens": state.total_tokens,
+        "output": state.output,
+        "error_class": state.error_class,
+        "attempts": state.attempts,
+        "retry_at": state.retry_at,
+        "tool_calls": [
+            {"tool": tool, "status": status, "attempt": attempt}
+            for tool, status, attempt in calls
+        ],
+    }
+
+
+@router.get("/approvals")
+def list_approvals(limit: int = _LIMIT) -> list[dict[str, object]]:
+    """Every open question, oldest first."""
+    with connection() as conn:
+        return [asdict(q) for q in approvals.pending(conn, limit=limit)]
+
+
+@router.get("/dlq")
+def list_dead_letters(limit: int = _LIMIT) -> list[dict[str, object]]:
+    with connection() as conn:
+        return [asdict(x) for x in dead_letters.open_letters(conn, limit)]
+
+
+# No authentication, like the approvals below: local use only.
+@router.post("/runs/{run_id}/requeue")
+def requeue_run(run_id: UUID) -> dict[str, str]:
+    with connection() as conn:
+        try:
+            runs.requeue(conn, run_id, clock.now())
+        except RunNotFoundError:
+            raise HTTPException(status_code=404, detail="Run not found") from None
+        except runs.NotDeadError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {"id": str(run_id)}
+
+
 @router.get("/runs/{run_id}")
 def get_run(run_id: UUID) -> dict[str, object]:
-    if DATABASE_URL is None:
-        raise HTTPException(status_code=500, detail="DATABASE_URL is not configured")
-
     try:
         with connection() as conn:
             with conn.cursor() as cur:
@@ -133,9 +193,6 @@ def get_run(run_id: UUID) -> dict[str, object]:
 
 @router.get("/runs/{run_id}/events")
 def get_run_events(run_id: UUID) -> list[dict[str, object]]:
-    if DATABASE_URL is None:
-        raise HTTPException(status_code=500, detail="DATABASE_URL is not configured")
-
     try:
         with connection() as conn:
             with conn.cursor() as cur:
