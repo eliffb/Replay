@@ -1,52 +1,224 @@
 # Replay
 
-Replay is a durable and replayable execution engine for AI agents.
+[![CI](https://github.com/eliffb/Replay/actions/workflows/ci.yml/badge.svg)](https://github.com/eliffb/Replay/actions/workflows/ci.yml)
 
-The project focuses on building reliable AI applications through concepts
-from backend engineering and distributed systems.
+Replay runs AI agents so that a crash does not lose work and does not repeat a
+side effect. Every step of a run is written to PostgreSQL as an event; workers
+can die at any moment and another one continues from the log. A finished run can
+be played back without a network, or run again with a new prompt or model to
+see where the behaviour changes. A run can be turned into a regression test.
 
-## Project Goals
+It is a learning project about the backend side of agents: event sourcing,
+queues, leases and fencing, idempotency, fault injection. It is not a product,
+and it is honest about what it does not do ([Limitations](#limitations)).
 
-- Durable execution state and append-only event history
-- Reliable tool execution and idempotency
-- Worker coordination using leases and fencing tokens
-- Replayable execution with deterministic playback
-- Fault-tolerant execution and recovery
-- Observability and testing of distributed behavior
+- [Quick start](#quick-start) · [Architecture](#architecture) ·
+  [What is guaranteed, and the tests that show it](#guarantees) ·
+  [Limitations](#limitations)
+- [Permissions](#permissions-and-approval) · [SDK and panel](#sdk-and-panel) ·
+  [MCP](#mcp-tools) · [Prompt injection](#prompt-injection) ·
+  [Observability](#observability) · [Replay](#replay)
+- [Performance](#performance) · [Chaos test](#chaos-test) · [Kill test](#kill-test)
+- [Design decisions](docs/adr/README.md) · [Threat model](docs/threat-model.md) ·
+  [Blog post](docs/blog/agent-failures-into-tests.md) ([Türkçe](docs/blog/agent-failures-into-tests.tr.md))
 
-## Technology Stack
+## Quick start
 
-- Python 3.12 and asyncio
-- FastAPI
-- PostgreSQL
-- Redis Streams
-- Docker Compose
-- OpenTelemetry, Prometheus and Grafana
-- pytest and Hypothesis
-
-## Project Status
-
-This project is under active development.
-
-The implementation follows a milestone-based development plan.
-Features will be documented as they are implemented and tested.
-
-## Quick Start
+You need Docker with Compose. Nothing else is installed on your machine.
 
 ```bash
+cp .env.prod.example .env.prod      # Windows: copy; then put a password in POSTGRES_PASSWORD
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build --wait
+docker compose --env-file .env.prod -f docker-compose.prod.yml exec api replay runs create "say hello" --model single_tool
+docker compose --env-file .env.prod -f docker-compose.prod.yml exec api replay runs list
+```
+
+The first build takes a few minutes. Then open http://127.0.0.1:8000/panel to
+see the run and its timeline. The model is a scripted mock, so no key is
+needed (the tests, benchmarks and the demos here all use the mock). To use a
+real model, see [Real models](#real-models).
+
+A destructive tool waits for a person. Try it, and look at the pending question:
+
+```bash
+... exec api replay runs create "pay" --model payment --tool fake_payment
+... exec api replay approvals list
+... exec api replay approvals approve <id> --by you
+```
+
+Stop it with `docker compose --env-file .env.prod -f docker-compose.prod.yml down`
+(`down -v` also deletes the data). The stack is one Postgres, one Redis, a
+mock model, the API, a publisher and two workers; the API listens on this
+machine only and has no login ([threat model](docs/threat-model.md)).
+`deploy/smoke.sh` does these steps (and the approval) in a throwaway copy of the
+stack, and CI runs it on every push.
+
+### Development setup
+
+```bash
+uv sync
 docker compose --profile core --profile queue --profile ai up -d --build
 uv run replay db migrate
 uv run replay publisher &   # outbox -> Redis
 uv run replay worker &      # Redis -> runs, 8 at once (start as many as you like)
 uv run replay runs create "say hello" --model single_tool
 uv run replay runs list
+uv run pytest               # needs Docker: the tests start their own databases
 ```
 
 `uv run replay worker --once` works through Postgres directly, without Redis.
 `uv run replay dlq list` shows runs the engine gave up on;
 `uv run replay dlq requeue <id>` gives one another chance.
 
-### Permissions and approval
+`.env.example` lists the settings.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    client["CLI · SDK · panel"] --> api["API (FastAPI)"]
+    api -- "run + queue message,<br/>one transaction" --> pg[("PostgreSQL<br/>events · leases · outbox")]
+    pub["Publisher"] -- "reads the outbox" --> pg
+    pub --> redis[("Redis Streams")]
+    redis --> w1["Worker"]
+    redis --> w2["Worker"]
+    w1 & w2 -- "events, written only<br/>with a valid lease" --> pg
+    w1 & w2 --> llm["Model"]
+    w1 & w2 --> tools["Tools: local and MCP"]
+```
+
+- **PostgreSQL is the truth.** A run is its append-only event log; its state is
+  computed from the events. Redis only says "there is work": if a message is
+  lost, the publisher announces the run again.
+- **A worker holds a lease with a fencing token.** A worker that was frozen or
+  presumed dead cannot write after another one took over.
+- **A tool call is recorded before and after it happens.** If a worker dies in
+  between and nobody can tell whether the call happened, the run stops and asks
+  a person instead of repeating it.
+
+Decisions and the alternatives that were rejected are in the
+[ADRs](docs/adr/README.md).
+
+## Guarantees
+
+Each rule below is checked by a test that kills, freezes or breaks something.
+The names are checked too: a test in this README that does not exist fails the
+build.
+
+| | Rule | Shown by |
+|---|---|---|
+| I1 | The event log is append-only; `seq` has no gaps | `tests/integration/test_event_log.py::test_i1_fifty_parallel_writers_produce_gapless_seq`, `::test_i1_events_cannot_be_updated`, `::test_i1_events_cannot_be_deleted` |
+| I2 | A tool's side effect is not repeated; an unknown outcome is not retried blindly | `tests/integration/test_crash_resume.py::test_i2_hundred_kills_no_double_side_effect` |
+| I3 | The late write of a dead or frozen worker is refused | `tests/integration/test_leases.py::test_i3_zombie_worker_cannot_write_after_takeover` |
+| I4 | Playback makes no network call and gives the recorded output | `tests/integration/test_replay.py::test_i4_playback_is_identical_without_network` |
+| I5 | No accepted run is lost | the [chaos test](#chaos-test) counts accepted against ended; `tests/integration/test_chaos_checks.py::test_each_broken_invariant_is_reported` shows the check can fail |
+| I6 | A run waiting for approval stays waiting when every worker restarts | `tests/integration/test_approval_flow.py::test_i6_waiting_run_survives_restarts_and_resumes` |
+| I7 | An outbox message is not lost when Redis is down | `tests/integration/test_queue.py::test_i7_redis_down_loses_nothing` |
+| I8 | The same message arriving again does not run twice | `tests/integration/test_queue.py::test_i8_same_message_three_times_runs_once` |
+
+The real goal is *effectively once*: at-least-once delivery, idempotent
+handling, and a safe stop when the outcome is unknown. Exactly-once does not
+exist in a distributed system.
+
+### Test matrix
+
+| | Situation | Expected | Test |
+|---|---|---|---|
+| T1 | Worker dies in the middle of a run | Another worker continues after the lease | `tests/integration/test_crash_resume.py::test_crash_at_named_point_then_restart` |
+| T2 | The same message arrives several times | It runs once | `tests/integration/test_queue.py::test_i8_same_message_three_times_runs_once` |
+| T3 | A worker's lease runs out | Its late write is refused | `tests/integration/test_leases.py::test_write_with_old_token_is_rejected` |
+| T4 | Redis is down | The message is kept and sent again | `tests/integration/test_queue.py::test_i7_redis_down_loses_nothing` |
+| T5 | PostgreSQL is down | Nothing half-written; work continues when it is back | the [chaos test](#chaos-test) (no pytest: it needs a database to kill) |
+| T6 | The model times out or answers 429 | Retry with backoff and jitter; dead after the limit | `tests/integration/test_reliability.py::test_t6_dead_after_the_budget_then_requeued` |
+| T7 | A tool's outcome is unknown | Not repeated; reconciled or a person decides | `tests/integration/test_crash_resume.py::test_t7_unknown_email_is_never_resent_blindly` |
+| T8 | The network is closed during replay | Playback still works | `tests/integration/test_replay.py::test_i4_playback_is_identical_without_network` |
+| T9 | Two workers want the same run | Only the lease holder proceeds | `tests/integration/test_worker.py::test_two_workers_on_one_run_execute_it_once` |
+| T10 | Workers stop while a person is asked | The run waits; it continues after the answer | `tests/integration/test_crash_resume.py::test_i6_killed_while_asking_then_approved` |
+
+T3 does not freeze a real process with `SIGSTOP`: a worker whose heartbeat never
+fires and whose lease expires on a fake clock behaves the same, and the test
+is faster and exact. The tests of leases, retries and approvals use a fake
+clock instead of waiting; fold and policy also have property-based tests
+(Hypothesis).
+
+### What the project covers
+
+- [x] **Working agent engine**: the [example agent](examples/issue_triage/agent.py), and the [smoke test](deploy/smoke.sh) that runs two runs through the container stack
+- [x] **Durable event history**: I1
+- [x] **Distributed workers over Redis Streams, with an outbox**: T2, T4, T9
+- [x] **Crash recovery and safe retry**: T1, T3, T6
+- [x] **Idempotent tool calls, unknown outcomes handled**: T7, the [kill test](#kill-test)
+- [x] **Deterministic playback**: T8, I4
+- [x] **Re-execution with a diff**: [Replay](#replay), `tests/integration/test_replay.py::test_a_new_prompt_shows_where_behaviour_changes`
+- [x] **Regression tests from runs**: `replay to-test`, `tests/integration/test_replay.py::test_the_generated_test_catches_a_regression`
+- [x] **OpenTelemetry**: [traces and dashboards](#observability), `tests/integration/test_telemetry.py::test_a_run_is_one_trace_across_two_workers`
+- [x] **MCP with security checks**: [ADR-007](docs/adr/007-mcp-adapter.md), the [injection table](#prompt-injection)
+- [x] **Python SDK and CLI**: [SDK and panel](#sdk-and-panel), `tests/integration/test_sdk.py::test_start_approve_wait_and_replay`
+- [x] **Measured benchmark and chaos tests**: [Performance](#performance), [Chaos test](#chaos-test)
+
+## Limitations
+
+- **No authentication.** The API and the panel show every run and let anyone
+  who reaches them create runs and answer approvals. They listen on `127.0.0.1`
+  only; put an authenticating proxy in front before exposing them.
+- **No exactly-once, and not for every tool.** A tool that can say whether a
+  call happened (*reconcile*) or that is safe to repeat recovers by itself;
+  for others, an unknown outcome waits for a person.
+- **Prompt injection has no complete defence.** The engine limits what a taken-
+  over model may do; a tool that can send data out can still send it
+  ([the table](#prompt-injection)).
+- **One Postgres and one Redis, no failover.** Workers and the publisher stop
+  when they lose the database; something has to start them again (the compose
+  file uses Docker's restart policy). A run created right after such an outage
+  waited about a minute in the one measurement I made, until a worker claimed
+  the message of the dead one (`REPLAY_CLAIM_IDLE_SECONDS`). The event log is never archived or
+  partitioned.
+- **The numbers are from a laptop and a mock model.** They compare versions of
+  this engine; they say nothing about a real model or a real deployment. The
+  open bottleneck is CPU per worker process; the 1000-run measurements gave
+  lower throughput than the 300-run table and I do not know why.
+- **The mock model's answers are scripted.** The example agent's labels are
+  pre-written; real classification needs a real model, which no test or
+  measurement here used.
+- **MCP over stdio only**, and an MCP server is a program we run
+  ([threat model](docs/threat-model.md)).
+- **Old recordings cannot be replayed.** Runs recorded before replay existed
+  lack the events it needs.
+- **Not done:** a deployment on a real server with TLS, Kubernetes, more than
+  one tenant.
+
+## Real models
+
+The engine talks to a model through one small interface, so the provider is a
+setting, not a code change. Set `LLM_PROVIDER` (in `.env` or `.env.prod`):
+
+| `LLM_PROVIDER` | Key | Notes |
+|---|---|---|
+| `mock` (default) | none | Scripted scenarios; what the tests use. |
+| `gemini` | `GEMINI_API_KEY` | Tried against the real service (see below). |
+| `openai` | `OPENAI_API_KEY` | The Chat Completions format. Also OpenAI-compatible servers: set `OPENAI_BASE_URL` (Ollama: `http://localhost:11434/v1`, key may be empty). |
+| `anthropic` | `ANTHROPIC_API_KEY` | The Messages API. |
+
+`REPLAY_LLM_TIMEOUT` (seconds, default 60) limits one request. Check that a key
+and a model name work before starting runs; it sends one tiny request and shows
+the provider's own error if it fails:
+
+```bash
+uv run replay llm check <model-name>
+```
+
+A failed run says why: `replay runs show <id>` prints the error message.
+
+**What has been tried.** Gemini (`gemini-3.5-flash-lite`, `gemini-3.5-flash`)
+and Anthropic (`claude-haiku-5-5`) were run end to end with real keys: tool
+calls, approval, a worker killed right after a payment, offline playback,
+re-execution and the production compose stack (notes in
+`docs/notes/gercek_model_denemesi.md`). The OpenAI-compatible adapter is covered
+only by unit tests built from the documented request and response formats, **not
+yet by a run against a real service**; run `replay llm check` with your own key
+or a local Ollama before relying on it.
+
+## Permissions and approval
 
 An agent may use only the tools it is given; without a list, only tools that
 touch nothing outside (a read from the web can carry data out, so it must be

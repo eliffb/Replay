@@ -19,6 +19,10 @@ import typer
 
 from replay.core.fold import InvalidEventError
 from replay.events import ApprovalChoice
+from replay.idgen import SystemIdGen
+from replay.llm.check import check_model
+from replay.llm.errors import LLMError
+from replay.llm.factory import build_client, http_base_url, provider_name
 from replay.logging import setup_logging
 from replay.migrate import MigrationError, apply_migrations
 from replay.obs.setup import setup_telemetry
@@ -51,6 +55,8 @@ dlq_app = typer.Typer(help="Runs the engine gave up on.", no_args_is_help=True)
 app.add_typer(dlq_app, name="dlq")
 approvals_app = typer.Typer(help="Questions waiting for you.", no_args_is_help=True)
 app.add_typer(approvals_app, name="approvals")
+llm_app = typer.Typer(help="The model service.", no_args_is_help=True)
+app.add_typer(llm_app, name="llm")
 
 
 _TOOLS = typer.Option(
@@ -77,6 +83,12 @@ def _api(run_id: UUID | None = None) -> Iterator[ReplayClient]:
         raise _fail(f"Unreadable history: {exc}") from None
     except httpx.HTTPError as exc:
         raise _fail(f"Cannot reach the API: {exc}") from None
+
+
+def _short(text: str, limit: int = 400) -> str:
+    """One line: a provider's error body has line breaks and indentation."""
+    line = " ".join(text.split())
+    return line if len(line) <= limit else line[: limit - 1] + "…"
 
 
 def _time(value: str) -> str:
@@ -119,6 +131,34 @@ def publisher(
 _AGENT_FILE = typer.Option(
     None, "--agent-file", help="YAML with model, system, allowed_tools..."
 )
+
+
+@llm_app.command("check")
+def llm_check(
+    model: str = typer.Argument(help="The model name, as the provider spells it."),
+) -> None:
+    """Send one tiny request: does this key work with this model?
+
+    Uses LLM_PROVIDER and its key (see .env.example). It costs a few tokens.
+    """
+
+    async def check() -> None:
+        provider = provider_name()
+        async with httpx.AsyncClient(base_url=http_base_url(provider)) as http:
+            client = build_client(provider, http, SystemIdGen())
+            result = await check_model(client, model)
+        typer.echo(f"provider: {result.provider}")
+        typer.echo(f"model:    {result.model}")
+        typer.echo(f"answer:   {_short(result.answer, 100)}")
+        typer.echo(f"time:     {result.seconds:.2f} s")
+        typer.echo(f"tokens:   {result.input_tokens} in, {result.output_tokens} out")
+
+    try:
+        asyncio.run(check())
+    except ValueError as exc:  # a typo in LLM_PROVIDER or REPLAY_LLM_TIMEOUT
+        raise _fail(str(exc)) from None
+    except LLMError as exc:
+        raise _fail(f"{type(exc).__name__}: {_short(str(exc), 600)}") from None
 
 
 @runs_app.command("create")
@@ -179,6 +219,8 @@ def show(run_id: UUID) -> None:
     typer.echo(f"tokens:  {state.total_tokens}")
     typer.echo(f"output:  {state.output}")
     typer.echo(f"error:   {state.error_class}")
+    if state.error_message:
+        typer.echo(f"why:     {_short(state.error_message)}")
     if state.retry_at is not None:
         typer.echo(f"retry:   attempt {state.attempts + 1} at {state.retry_at}")
     for call in state.tool_calls:

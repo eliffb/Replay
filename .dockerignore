@@ -7,3 +7,10 @@
 __pycache__
 *.pyc
 .sandbox
+.env.*
+*.mp4
+docs
+tests
+loadtests/results
+.coverage
+htmlcov

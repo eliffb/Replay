@@ -120,6 +120,7 @@ def get_state(run_id: UUID) -> dict[str, object]:
         "total_tokens": state.total_tokens,
         "output": state.output,
         "error_class": state.error_class,
+        "error_message": state.error_message,
         "attempts": state.attempts,
         "retry_at": state.retry_at,
         "tool_calls": [

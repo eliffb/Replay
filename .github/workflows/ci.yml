@@ -39,3 +39,8 @@ jobs:
 
       - name: Build Docker image
         run: docker build -t replay:ci .
+
+      # The stack of the README, as written there: build, start, two runs
+      # (one with an approval), the panel, not root.
+      - name: Smoke test of docker-compose.prod.yml
+        run: bash deploy/smoke.sh

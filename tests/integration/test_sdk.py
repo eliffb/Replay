@@ -147,3 +147,64 @@ async def test_example_agent_labels_issues_and_asks_before_commenting(
     }
     assert asked == ["issues__add_comment"]
     assert "#4 Could you say" in (tmp_path / "comments.log").read_text("utf-8")
+
+
+async def test_a_failed_run_shows_why(
+    local_database: None, make_worker: object
+) -> None:
+    worker: Worker = make_worker("w1", clock=SystemClock())  # type: ignore[operator]
+    client = ReplayClient.local()
+    try:
+        run_id = await asyncio.to_thread(
+            client.start_run, "hi", {"model": "no_such_scenario"}
+        )
+        await worker.run_once()
+        state = await asyncio.to_thread(client.state, run_id)
+    finally:
+        client.close()
+
+    assert state.status is RunStatus.FAILED
+    assert state.error_message and "no_such_scenario" in state.error_message
+    shown = await asyncio.to_thread(
+        CliRunner().invoke, app, ["runs", "show", run_id]
+    )
+    assert "why:" in shown.output and "no_such_scenario" in shown.output
+
+
+def test_llm_check_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    from replay.llm.errors import LLMAuthError
+    from replay.llm.types import LLMResponse
+
+    class Fake:
+        provider = "fake"
+
+        def __init__(self, error: Exception | None) -> None:
+            self.error = error
+
+        async def complete(self, request: object) -> LLMResponse:
+            if self.error:
+                raise self.error
+            return LLMResponse.model_validate(
+                {
+                    "stop_reason": "end_turn",
+                    "content": "ok",
+                    "usage": {"input_tokens": 3, "output_tokens": 1},
+                }
+            )
+
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    runner = CliRunner()
+
+    monkeypatch.setattr("replay.cli.main.build_client", lambda *a: Fake(None))
+    good = runner.invoke(app, ["llm", "check", "m"])
+    assert good.exit_code == 0 and "answer:   ok" in good.output
+
+    monkeypatch.setattr(
+        "replay.cli.main.build_client", lambda *a: Fake(LLMAuthError("bad key"))
+    )
+    bad = runner.invoke(app, ["llm", "check", "m"])
+    assert bad.exit_code == 1 and "LLMAuthError" in bad.output
+
+    monkeypatch.setenv("LLM_PROVIDER", "nope")
+    typo = runner.invoke(app, ["llm", "check", "m"])
+    assert typo.exit_code == 1 and "LLM_PROVIDER" in typo.output

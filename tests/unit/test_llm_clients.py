@@ -11,6 +11,7 @@ from replay.llm.errors import (
     LLMConnectionError,
     LLMError,
     LLMInvalidResponseError,
+    LLMNotFoundError,
     LLMRateLimitError,
     LLMServerError,
     LLMTimeoutError,
@@ -36,6 +37,7 @@ def _http(handler: Any) -> httpx.AsyncClient:
         (503, LLMServerError, True),
         (400, LLMBadRequestError, False),
         (401, LLMAuthError, False),
+        (404, LLMNotFoundError, False),
     ],
 )
 async def test_http_status_is_classified(
@@ -216,3 +218,31 @@ async def test_gemini_unusable_response(payload: object) -> None:
 
     with pytest.raises(LLMInvalidResponseError):
         await client.complete(REQUEST)
+
+
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        (
+            {"error": {"status": "INVALID_ARGUMENT", "message": "API key not valid."}},
+            LLMAuthError,
+        ),
+        ({"error": {"details": [{"reason": "API_KEY_INVALID"}]}}, LLMAuthError),
+        ({"error": {"message": "Unknown field."}}, LLMBadRequestError),
+    ],
+)
+async def test_gemini_400_for_a_bad_key_is_an_auth_error(
+    body: dict[str, Any], error: type[LLMError]
+) -> None:
+    client = GeminiClient(
+        "k", _http(lambda _: httpx.Response(400, json=body)), FakeIdGen()
+    )
+
+    with pytest.raises(error) as caught:
+        await client.complete(REQUEST)
+
+    assert type(caught.value) is error
+
+
+def test_not_found_is_a_bad_request() -> None:
+    assert issubclass(LLMNotFoundError, LLMBadRequestError)

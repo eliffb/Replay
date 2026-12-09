@@ -123,7 +123,7 @@ async def test_llm_error_fails_the_run_cleanly(
     result = await _run(llm, tools, AgentConfig(model="no_such_scenario"))
 
     assert result.status is RunStatus.FAILED
-    assert result.error_class == "LLMBadRequestError"
+    assert result.error_class == "LLMNotFoundError"
 
 
 class _ScriptedLLM:

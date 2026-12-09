@@ -62,6 +62,8 @@ class RunState(BaseModel):
     total_tokens: int = 0
     output: str | None = None
     error_class: str | None = None
+    # Why the run failed or died, as the engine wrote it down.
+    error_message: str | None = None
 
     # The current (or last) step.
     step_no: int = 0
@@ -123,6 +125,7 @@ def apply(state: RunState | None, event: EventBase) -> RunState:
             update={
                 "status": transition(state.status, RunStatus.RUNNING),
                 "error_class": None,
+                "error_message": None,
                 "attempts": 0,
                 "retry_at": None,
             }
@@ -165,6 +168,7 @@ def apply(state: RunState | None, event: EventBase) -> RunState:
             update={
                 "status": transition(state.status, RunStatus.DEAD),
                 "error_class": event.error_class,
+                "error_message": event.error_message,
                 "retry_at": None,
             }
         )
@@ -174,6 +178,7 @@ def apply(state: RunState | None, event: EventBase) -> RunState:
             update={
                 "status": transition(state.status, RunStatus.FAILED),
                 "error_class": event.error_class,
+                "error_message": event.error_message,
             }
         )
 

@@ -27,8 +27,12 @@ from redis import asyncio as aioredis
 from replay.clock import SystemClock
 from replay.idgen import SystemIdGen
 from replay.llm.client import LLMClient
-from replay.llm.gemini import GeminiClient
-from replay.llm.mock import MockClient
+from replay.llm.factory import (
+    build_client,
+    http_base_url,
+    provider_name,
+    request_timeout,
+)
 from replay.llm.ratelimit import RateLimitedClient, TokenBucket
 from replay.logging import setup_logging
 from replay.obs import metrics
@@ -73,10 +77,15 @@ async def run_worker(once: bool = False, concurrency: int | None = None) -> None
     setup_telemetry("replay-worker")
     metrics.prices()  # a broken price file should stop the start, not a run
     metrics.start_from_zero()
-    provider = env("LLM_PROVIDER", "mock")
-    base_url = (
-        "" if provider == "gemini" else env("LLM_BASE_URL", "http://localhost:8001")
-    )
+    try:  # a typo in the settings should stop the start, not a run
+        provider = provider_name()
+        seconds = request_timeout()
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+    if provider == "mock":
+        logger.info("Model service: the mock server")
+    else:
+        logger.info("Model service: %s (a request may take %gs)", provider, seconds)
     tools = default_registry(Path(env("REPLAY_SANDBOX", ".sandbox")), {})
 
     mcp_config = env("REPLAY_MCP_CONFIG", "")
@@ -97,12 +106,8 @@ async def run_worker(once: bool = False, concurrency: int | None = None) -> None
                 psycopg.connect(database_url(), autocommit=True)
             )
 
-        async with httpx.AsyncClient(base_url=base_url) as http:
-            llm: LLMClient
-            if provider == "gemini":
-                llm = GeminiClient(env("GEMINI_API_KEY", ""), http, SystemIdGen())
-            else:
-                llm = MockClient(http)
+        async with httpx.AsyncClient(base_url=http_base_url(provider)) as http:
+            llm: LLMClient = build_client(provider, http, SystemIdGen())
             limiter_redis = aioredis.Redis.from_url(redis_url())
             if rate > 0:
                 bucket = TokenBucket(limiter_redis, "replay:llm-rate", rate, burst)

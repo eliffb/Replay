@@ -55,3 +55,22 @@ def test_stored_payload_parses_back_to_the_same_event() -> None:
     event = StepStarted(run_id="r", step_no=1)
 
     assert parse_event(event.model_dump(mode="json")) == event
+
+
+def test_error_message_follows_failure_and_requeue() -> None:
+    from replay.events import RunDead, RunFailed, RunRequeued
+
+    base = [CREATED, STARTED]
+    failed = fold([*base, RunFailed(run_id="r", error_class="E", error_message="boom")])
+    dead = fold([*base, RunDead(run_id="r", error_class="E", error_message="gave up")])
+    requeued = fold(
+        [
+            *base,
+            RunDead(run_id="r", error_class="E", error_message="gave up"),
+            RunRequeued(run_id="r"),
+        ]
+    )
+
+    assert failed.error_message == "boom"
+    assert dead.error_message == "gave up"
+    assert requeued.error_message is None

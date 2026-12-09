@@ -6,7 +6,11 @@ import httpx
 from pydantic import ValidationError
 
 from replay.idgen import IdGen
-from replay.llm.errors import LLMInvalidResponseError
+from replay.llm.errors import (
+    LLMAuthError,
+    LLMBadRequestError,
+    LLMInvalidResponseError,
+)
 from replay.llm.http import post_json
 from replay.llm.types import (
     LLMRequest,
@@ -37,14 +41,20 @@ class GeminiClient:
         self._timeout = timeout
 
     async def complete(self, request: LLMRequest) -> LLMResponse:
-        data = await post_json(
-            self._http,
-            f"{BASE_URL}/models/{request.model}:generateContent",
-            to_gemini_request(request),
-            self._timeout,
-            # Header, not ?key=..., so the key does not end up in URL logs.
-            headers={"x-goog-api-key": self._api_key},
-        )
+        try:
+            data = await post_json(
+                self._http,
+                f"{BASE_URL}/models/{request.model}:generateContent",
+                to_gemini_request(request),
+                self._timeout,
+                # Header, not ?key=..., so the key does not end up in URL logs.
+                headers={"x-goog-api-key": self._api_key},
+            )
+        except LLMBadRequestError as exc:
+            # A wrong key is answered with 400, not 401.
+            if "API_KEY_INVALID" in str(exc) or "API key not valid" in str(exc):
+                raise LLMAuthError(str(exc)) from exc
+            raise
         return self._parse(data)
 
     def _parse(self, data: object) -> LLMResponse:

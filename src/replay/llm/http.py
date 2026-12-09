@@ -7,6 +7,7 @@ from replay.llm.errors import (
     LLMBadRequestError,
     LLMConnectionError,
     LLMInvalidResponseError,
+    LLMNotFoundError,
     LLMRateLimitError,
     LLMServerError,
     LLMTimeoutError,
@@ -46,6 +47,8 @@ async def post_json(
             raise LLMServerError(message)
         if status in (401, 403):
             raise LLMAuthError(message)
+        if status == 404:
+            raise LLMNotFoundError(message)
         raise LLMBadRequestError(message)
 
     try:

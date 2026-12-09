@@ -2,44 +2,36 @@
 
 Mock (start the server first):  uv run python examples/run_agent.py
 Another scenario:               uv run python examples/run_agent.py max_steps
-Real Gemini (needs the GEMINI_API_KEY env var; never send private data):
-    uv run python examples/run_agent.py <gemini-model-name> --gemini
+A real model (LLM_PROVIDER and its key in .env or the environment; never send
+private data):
+    LLM_PROVIDER=anthropic uv run python examples/run_agent.py <model-name>
 """
 
 import argparse
 import asyncio
-import os
 import tempfile
 from pathlib import Path
 
 import httpx
 
 from replay.idgen import SystemIdGen
-from replay.llm.client import LLMClient
-from replay.llm.gemini import GeminiClient
-from replay.llm.mock import MockClient
+from replay.llm.factory import build_client, http_base_url, provider_name
 from replay.tools.builtin import default_registry
 from replay.worker.agent_loop import AgentConfig, run_agent
-
-MOCK_URL = "http://localhost:8001"
 
 
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("model", nargs="?", default="single_tool")
     parser.add_argument("--prompt", default="Use the echo tool to say hello.")
-    parser.add_argument("--gemini", action="store_true")
     args = parser.parse_args()
 
     id_gen = SystemIdGen()
     tools = default_registry(Path(tempfile.mkdtemp(prefix="replay-sandbox-")), {})
 
-    async with httpx.AsyncClient(base_url="" if args.gemini else MOCK_URL) as http:
-        llm: LLMClient
-        if args.gemini:
-            llm = GeminiClient(os.environ["GEMINI_API_KEY"], http, id_gen)
-        else:
-            llm = MockClient(http)
+    provider = provider_name()
+    async with httpx.AsyncClient(base_url=http_base_url(provider)) as http:
+        llm = build_client(provider, http, id_gen)
 
         result = await run_agent(
             id_gen.new_id(),

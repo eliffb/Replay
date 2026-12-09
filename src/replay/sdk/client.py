@@ -75,6 +75,7 @@ class State(BaseModel):
     total_tokens: int
     output: str | None
     error_class: str | None
+    error_message: str | None = None  # an API from before week 13 has none
     attempts: int
     retry_at: datetime | None
     tool_calls: list[ToolCallState]

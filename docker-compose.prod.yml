@@ -1,0 +1,115 @@
+# The whole engine in containers: Postgres, Redis, a mock model, the API, a
+# publisher and two workers.
+#
+#   cp .env.prod.example .env.prod      # then set POSTGRES_PASSWORD
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+#
+# The API (and the panel) listen on this machine only, and have no login: put
+# something that authenticates in front of them before opening them to anyone.
+# Its own project name: the dev compose.yaml is project "replay" too, and the two
+# would share containers and the database volume.
+name: replay-prod
+
+x-app: &app
+  image: replay:local
+  build: .
+  restart: unless-stopped
+  # The image already runs as a normal user; this takes away the rest.
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  # The image's check is for the API; the others have no port.
+  healthcheck:
+    disable: true
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
+x-env: &env
+  APP_ENV: production
+  DATABASE_URL: postgresql://replay:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}@postgres:5432/replay
+  REDIS_URL: redis://redis:6379/0
+  LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+  LLM_BASE_URL: http://mock-llm:8001
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  REPLAY_LLM_TIMEOUT: ${REPLAY_LLM_TIMEOUT:-60}
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: replay
+      POSTGRES_USER: replay
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U replay -d replay"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    # Messages survive a restart of Redis. Postgres stays the source of truth
+    # either way: a lost message is announced again.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Runs once and exits; everything else waits for it.
+  migrate:
+    <<: *app
+    restart: "no"
+    environment: *env
+    command: ["replay", "db", "migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  mock-llm:
+    <<: *app
+    depends_on: {}
+    command: ["uvicorn", "mock_llm.server:app", "--host", "0.0.0.0", "--port", "8001"]
+
+  api:
+    <<: *app
+    environment: *env
+    ports:
+      - "127.0.0.1:${REPLAY_API_PORT:-8000}:8000"
+    healthcheck:
+      disable: false
+
+  # The publisher and the workers stop when they lose the database; this
+  # restart policy is what starts them again.
+  publisher:
+    <<: *app
+    environment: *env
+    command: ["replay", "publisher"]
+
+  worker:
+    <<: *app
+    environment: *env
+    command: ["replay", "worker"]
+    deploy:
+      replicas: 2
+    volumes:
+      - sandbox:/sandbox
+
+volumes:
+  postgres_data:
+  redis_data:
+  sandbox:

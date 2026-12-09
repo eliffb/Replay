@@ -25,3 +25,6 @@ htmlcov/
 
 # Screen recordings (large; only the GIF made from one is committed)
 *.mp4
+.env.*
+!.env.example
+!.env.prod.example

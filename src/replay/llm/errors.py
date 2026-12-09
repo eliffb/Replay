@@ -37,8 +37,15 @@ class LLMBadRequestError(NonRetryableLLMError):
     """HTTP 4xx other than 429: the request itself is wrong."""
 
 
+class LLMNotFoundError(LLMBadRequestError):
+    """HTTP 404: the model (or the address) does not exist for this key.
+
+    Providers retire models and keep listing them; only a real request tells.
+    """
+
+
 class LLMAuthError(NonRetryableLLMError):
-    """HTTP 401/403."""
+    """HTTP 401/403, or what a provider says with another code about a bad key."""
 
 
 class LLMInvalidResponseError(NonRetryableLLMError):

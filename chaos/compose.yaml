@@ -5,6 +5,9 @@ name: replay-chaos
 x-app: &app
   image: replay-chaos:current
   build: ..
+  # The image's check is for the API, which sets its own below.
+  healthcheck:
+    disable: true
 
 x-env: &env
   APP_ENV: chaos

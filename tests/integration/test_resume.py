@@ -43,6 +43,17 @@ async def llm() -> AsyncIterator[MockClient]:
         yield MockClient(http)
 
 
+def _without_timings(events: list[EventBase]) -> list[EventBase]:
+    """`duration_ms` is measured with the real clock: 0 ms in one run and 1 ms in
+    the next when the machine is busy. It is not behaviour (replay ignores it)."""
+    return [
+        event.model_copy(update={"duration_ms": None})
+        if getattr(event, "duration_ms", None) is not None
+        else event
+        for event in events
+    ]
+
+
 async def _continue(
     history: list[EventBase],
     config: AgentConfig,
@@ -73,7 +84,9 @@ async def test_resume_from_every_event(
     for k in range(len(START), len(full) + 1):
         resumed, history = await _continue(full[:k], config, llm, tools)
 
-        assert history == full, f"diverged after resuming from event {k}"
+        assert _without_timings(history) == _without_timings(full), (
+            f"diverged after resuming from event {k}"
+        )
         assert resumed == final
 
 
