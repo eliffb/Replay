@@ -47,8 +47,10 @@ anlatabilmek ve testlerinden birini bozup neden bozulduğunu söyleyebilmek.
 | 20 | [Playback, re-execution, regresyon](20_replay.md) | `replay/`, `hashing.py` | 9 |
 | 21 | [Yük testi ve eşzamanlılık](21_performans.md) | `loadtests/`, slotlar, API havuzu | 10 |
 | 22 | [Chaos testi, SDK, panel](22_chaos_sdk_panel.md) | `chaos/`, `sdk/`, `panel/`, `examples/issue_triage/` | 11 |
+| 23 | [Paketleme, compose, duman testi, README](23_docker_deploy_readme.md) | `Dockerfile`, `docker-compose.prod.yml`, `deploy/`, `README.md`, `tests/test_readme_claims.py` | 12 |
+| 24 | [Sağlayıcı adaptörleri ve gerçek model düzeltmeleri](24_saglayici_adaptorleri.md) | `llm/factory.py`, `llm/openai_compat.py`, `llm/anthropic.py`, `llm/check.py`, `obs/setup.py` | 13 |
 
-Yazılış sırasıyla okuyacaksan 16–22'yi 11'den sonra oku.
+Yazılış sırasıyla okuyacaksan 16–24'ü 11'den sonra oku.
 
 ## Tek cümlede proje
 

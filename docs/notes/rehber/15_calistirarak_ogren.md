@@ -531,6 +531,30 @@ Komutlar [week11_mimari.md](../week11_mimari.md) içinde.
 | Örnek agent | #4 için soru | yazan tool insana sorar |
 | Panelde iki run karşılaştır | `-` / `+` | davranış farkı |
 
+## Lab 20: Konteyner yığını (Hafta 12)
+
+Komutlar [week12_mimari.md](../week12_mimari.md) içinde.
+
+| Deney | Bak | Anlaman gereken |
+|---|---|---|
+| `docker-compose.prod.yml` ile `up` (`POSTGRES_PASSWORD` boş) | hata mesajı | varsayılan parola yok |
+| `exec worker id -u`, `touch /app/x` | 10001, "Read-only file system" | root değil, salt okunur |
+| `docker compose ... stop postgres`, 15 sn bekle, `start postgres`, 15 sn sonra bir run aç | `ps`, `docker inspect -f '{{.RestartCount}}'`, `runs show` | Docker worker ve publisher'ı yeniden başlatır; run yaklaşık **1 dk** sonra biter (ölen worker'ın mesajı 60 sn sonra devralınır) |
+| `bash deploy/smoke.sh` | son satır | README'nin söylediği çalışıyor |
+| README'de bir test adını boz, `pytest tests/test_readme_claims.py` | hata listesi | iddia kanıta bağlı |
+
+## Lab 21: Gerçek model (Hafta 13)
+
+| Deney | Bak | Anlaman gereken |
+|---|---|---|
+| `LLM_PROVIDER=gemini` ve anahtar boşken `replay llm check x` | hata satırı | anahtar yoksa istek atılmaz değil, sağlayıcı reddeder; mesaj görünür |
+| Yanlış anahtar ile aynı komut | `LLMAuthError` | Gemini 400 döner, biz Auth'a çeviriz |
+| Var olmayan model adı | `LLMNotFoundError` | 404 yeniden denenmez |
+| `LLM_PROVIDER=cokcuk` ile worker başlat | hemen çıkış, mesaj | yazım hatası ilk run'da değil başlangıçta yakalanır |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` açık, collector kapalı, worker başlat | tek uyarı, hızlı çıkış | bağlantı önce yoklanır |
+| Başarısız run'da `replay runs show <id>` | `why:` satırı | hata nedeni olay günlüğünden okunur |
+| Ollama çalışırken `LLM_PROVIDER=openai OPENAI_BASE_URL=http://localhost:11434/v1` ile `llm check <model>` | cevap | OpenAI-uyumlu adaptörün **gerçek** denemesi (bizim henüz yapmadığımız) |
+
 ---
 
 ## Lab sonunda kendini kontrol et

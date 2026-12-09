@@ -98,10 +98,16 @@ FastAPI) çağrılır, kütüphane kodunda asla.
 Profil: `docker compose --profile core up -d` yalnızca Postgres'i açar.
 İhtiyacın kadarını çalıştırırsın.
 
+**Hafta 12:** `Dockerfile` iki aşamalı ve root değil; bütün motoru tek komutla
+açan ayrı bir dosya var (`docker-compose.prod.yml`, proje adı `replay-prod`).
+İkisi de [Bölüm 23](23_docker_deploy_readme.md)'te. Bu dosyadaki `compose.yaml`
+geliştirme içindir; ikisi aynı anda çalışabilir.
+
 ## 6. CI: `.github/workflows/ci.yml`
 
 Her push'ta sırayla: `uv sync --locked` → `ruff check` → `mypy` → `pytest` →
-`docker build`. `--locked`: `uv.lock` `pyproject.toml` ile uyuşmuyorsa
+`pytest -m chaos` → `docker build` → `deploy/smoke.sh` (konteyner yığınının
+duman testi, Bölüm 23). `--locked`: `uv.lock` `pyproject.toml` ile uyuşmuyorsa
 başarısız ol (biri bağımlılık ekleyip kilidi güncellemeyi unutmasın).
 
 **Hafta 8:** aktif bir span varsa log satırına `trace_id` ve `span_id` eklenir

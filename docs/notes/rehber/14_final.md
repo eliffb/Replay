@@ -66,6 +66,9 @@ Her birine 2–3 cümlelik cevap verebilmelisin:
 30. Kapalı ve açık yük modeli farkı nedir?
 31. Chaos testinin hiçbir şey kanıtlamadığı bir yeşil sonuç nasıl olur?
 32. SDK neden veritabanına değil API'ye konuşuyor?
+33. Dockerfile neden iki aşamalı ve proje neden wheel olarak değil yerinde kurulu?
+34. Compose proje adı neden önemli? Hangi hata bunu öğretti?
+35. README'deki bir iddianın yanlış çıktığını hangi test yakalar?
 
 ## D. Sistemi kır (deneyler)
 
@@ -108,6 +111,9 @@ Her birine 2–3 cümlelik cevap verebilmelisin:
 - Chaos testi tek makinede: ağ bölünmesi, disk dolması, saat kayması
   denenmiyor.
 - Panel ve API kimliksiz; SDK senkron.
+- Yığın tek Postgres ve tek Redis, yük devretme yok; imaj taraması CI'da yok.
+- Gerçek sunucuya TLS'li dağıtım ve Kubernetes yapılmadı; duman testi yalnız
+  mock modeli dener.
 
 Bunların her biri için "neden şimdilik kabul ettik?" sorusunu cevaplayabiliyorsan,
 proje senindir.

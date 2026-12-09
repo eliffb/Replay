@@ -1,6 +1,6 @@
 # Rehber 13: Testler
 
-267 test (biri yalnız `-m chaos` ile çalışan kill testi). Testleri bilmek, sistemin **neyi garanti ettiğini** bilmek demek.
+270 test (biri yalnız `-m chaos` ile çalışan kill testi). Testleri bilmek, sistemin **neyi garanti ettiğini** bilmek demek.
 Bir garantiyi anlatırken "hangi test kanıtlıyor?" diyebilmelisin.
 
 ## 1. Test piramidi
@@ -102,6 +102,20 @@ gör. Hafta 4'te yapılanlar:
 (defense in depth): bir katman bozulunca diğeri tutuyor. Ama aynı zamanda
 I8 testinin tek başına lease'i test etmediğini gösteriyor.
 
+### Kararsız (flaky) test: `test_resume_from_every_event`
+
+Hafta 12'de tam paket bir kez bu testte düştü, tek başına çalıştırınca geçti.
+Neden: test, devam ettirilen geçmişi tam koşuyla **birebir** karşılaştırıyor;
+ama `ToolResulted.duration_ms` gerçek saatle ölçülüyor ve makine yoğunken 0 ms
+yerine 1 ms çıkabiliyor. Bu bir davranış değil bir **ölçüm** (`events.py`'de
+"replay ignores it" yazıyor). Düzeltme: testte süreler karşılaştırmadan önce
+sıfırlanıyor.
+
+Düzeltmenin işe yaradığını göstermek için `perf_counter`'ı rastgele sapan bir
+saatle değiştirdik: eski test 3 kez düştü, yeni test geçti. Kararsız bir testi
+"bir daha çalıştırınca geçti" diye bırakma; nedenini bul ve onu **zorla**
+tekrar üret.
+
 ## 4. Değişmez → test haritası
 
 | Değişmez | Test |
@@ -129,6 +143,8 @@ I8 testinin tek başına lease'i test etmediğini gösteriyor.
 | I3 | `test_i3_zombie...`, `test_write_with_old_token_is_rejected` |
 | I7 | `test_i7_redis_down_loses_nothing`, `test_publisher_killed_after_sending...` |
 | I8 | `test_i8_same_message_three_times_runs_once` |
+| README'deki her test adı ve bağlantı gerçek | `tests/test_readme_claims.py` |
+| Konteyner yığını README'deki gibi çalışır, root değil | `deploy/smoke.sh` (pytest değil; CI'da ayrı adım) |
 
 ## 5. Çalıştırma
 
