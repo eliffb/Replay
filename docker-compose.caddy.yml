@@ -1,0 +1,21 @@
+# Adds HTTPS in front of docker-compose.prod.yml. Use both files:
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml -f docker-compose.caddy.yml up -d --build --wait
+# See deploy/VPS.md. Caddy is the only service that listens on a public port.
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      REPLAY_DOMAIN: ${REPLAY_DOMAIN:?set REPLAY_DOMAIN in .env.prod}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  caddy-data:

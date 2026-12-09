@@ -1,4 +1,6 @@
 # US dollars per million tokens, for the cost ESTIMATE on the dashboard.
 # These numbers are made up so that the panel shows something with the mock
-# model. For a real model, copy the current prices from your provider.
+# model. For a real model, copy the current prices from your provider: this
+# file does NOT hold real prices, and a model that "thinks" (Gemini flash) counts
+# those tokens as output, so its runs cost more than the answer length suggests.
 "*": { input: 1.0, output: 4.0 }

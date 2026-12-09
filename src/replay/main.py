@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from replay.auth import TokenMiddleware
 from replay.config import APP_NAME
 from replay.logging import setup_logging
 from replay.obs.setup import setup_telemetry
@@ -24,6 +25,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title=APP_NAME, lifespan=lifespan)
 
+app.add_middleware(TokenMiddleware)
 app.include_router(router)
 app.include_router(panel_router)
 

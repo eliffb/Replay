@@ -118,7 +118,12 @@ class ReplayClient:
         timeout: float = 10.0,
         http: httpx.Client | None = None,
     ) -> None:
-        self._http = http or httpx.Client(base_url=base_url, timeout=timeout)
+        token = env("REPLAY_API_TOKEN", "")
+        self._http = http or httpx.Client(
+            base_url=base_url,
+            timeout=timeout,
+            headers={"Authorization": f"Bearer {token}"} if token else {},
+        )
         self._local = False
 
     @classmethod

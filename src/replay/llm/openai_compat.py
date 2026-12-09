@@ -80,6 +80,7 @@ class OpenAIClient:
                         id=raw.get("id") or self._id_gen.new_id(),
                         name=function["name"],
                         arguments=_arguments(function.get("arguments")),
+                        provider_metadata=_extra(raw),
                     )
                 )
 
@@ -112,6 +113,16 @@ class OpenAIClient:
             raise LLMInvalidResponseError(
                 f"Unexpected OpenAI response: {str(data)[:500]}"
             ) from exc
+
+
+def _extra(raw: dict[str, Any]) -> dict[str, str]:
+    """Vendor data on a tool call that has to come back with it.
+
+    Gemini's OpenAI-compatible endpoint puts its thought signature in
+    `extra_content` and refuses the next request without it.
+    """
+    extra = raw.get("extra_content")
+    return {"extra_content": json.dumps(extra)} if extra else {}
 
 
 def _arguments(raw: object) -> dict[str, object]:
@@ -175,17 +186,18 @@ def _message(message: Message) -> dict[str, Any]:
         }
     assistant: dict[str, Any] = {"role": "assistant", "content": message.content}
     if message.tool_calls:
-        assistant["tool_calls"] = [
-            {
-                "id": call.id,
-                "type": "function",
-                "function": {
-                    "name": call.name,
-                    "arguments": json.dumps(call.arguments),
-                },
-            }
-            for call in message.tool_calls
-        ]
+        assistant["tool_calls"] = [_tool_call(call) for call in message.tool_calls]
     elif message.content is None:
         assistant["content"] = ""
     return assistant
+
+
+def _tool_call(call: ToolCall) -> dict[str, Any]:
+    wire: dict[str, Any] = {
+        "id": call.id,
+        "type": "function",
+        "function": {"name": call.name, "arguments": json.dumps(call.arguments)},
+    }
+    if "extra_content" in call.provider_metadata:
+        wire["extra_content"] = json.loads(call.provider_metadata["extra_content"])
+    return wire

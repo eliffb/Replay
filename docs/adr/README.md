@@ -20,4 +20,6 @@ what it costs.
 | [012](012-container-image-and-compose.md) | A non-root two-stage image; the production compose file |
 | [013](013-provider-adapters.md) | One adapter per model provider, chosen by a factory |
 
+| [014](014-api-token-and-https.md) | One shared API token; HTTPS through Caddy |
+
 The [threat model](../threat-model.md) lists what is defended and what is not.

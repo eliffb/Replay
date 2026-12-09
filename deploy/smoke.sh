@@ -8,6 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-smoke$(date +%s)}"
+export REPLAY_API_TOKEN="${REPLAY_API_TOKEN:-smoke-token-$(date +%s)}"
 export REPLAY_API_PORT="${REPLAY_API_PORT:-18080}"
 compose=(docker compose -p replay-smoke -f docker-compose.prod.yml)
 cli() { "${compose[@]}" exec -T api replay "$@"; }
@@ -51,7 +52,9 @@ wait_for "$paid" succeeded
 
 echo "== the API and the panel"
 curl -fsS "http://127.0.0.1:${REPLAY_API_PORT}/healthz" | grep -q ok
-curl -fsS "http://127.0.0.1:${REPLAY_API_PORT}/panel" | grep -q "$run"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${REPLAY_API_PORT}/panel")" = 401 ]
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer wrong' "http://127.0.0.1:${REPLAY_API_PORT}/panel")" = 401 ]
+curl -fsS -H "Authorization: Bearer ${REPLAY_API_TOKEN}" "http://127.0.0.1:${REPLAY_API_PORT}/panel" | grep -q "$run"
 
 echo "== the processes are not root"
 [ "$("${compose[@]}" exec -T worker id -u)" != 0 ]

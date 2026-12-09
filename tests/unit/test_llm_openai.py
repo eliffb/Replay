@@ -1,7 +1,8 @@
 """The OpenAI Chat Completions adapter, against hand-written wire formats.
 
 These pin down what the adapter sends and understands, in the format the API
-documents. They do not prove that a real service accepts it.
+documents. They do not prove that a real service accepts it. (The adapter was also run
+against Gemini's OpenAI-compatible endpoint; see docs/notes/gercek_model_denemesi.md.)
 """
 
 import json
@@ -311,3 +312,55 @@ async def test_the_agent_loop_runs_through_this_adapter(tmp_path: Any) -> None:
         # The engine marks what a tool returned as data (see the threat model).
         "content": "<tool_output>\nhello\n</tool_output>",
     }
+
+
+async def test_vendor_extra_content_on_a_tool_call_comes_back() -> None:
+    """Gemini's compatible endpoint refuses the next request without it."""
+    sent: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "c1",
+                                    "type": "function",
+                                    "function": {"name": "echo", "arguments": "{}"},
+                                    "extra_content": {
+                                        "google": {"thought_signature": "sig"}
+                                    },
+                                }
+                            ],
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            },
+        )
+
+    client = _client(handler)
+    first = await client.complete(REQUEST)
+    call = first.tool_calls[0]
+    assert call.provider_metadata
+
+    await client.complete(
+        LLMRequest(
+            model="m",
+            messages=[
+                Message(role="user", content="hi"),
+                Message(role="assistant", tool_calls=[call]),
+                Message(role="tool", tool_call_id="c1", content="x"),
+            ],
+        )
+    )
+
+    returned = sent[1]["messages"][1]["tool_calls"][0]
+    assert returned["extra_content"] == {"google": {"thought_signature": "sig"}}

@@ -41,8 +41,15 @@ results out of the database, possibly into a public repository. Recognisable
 secrets are removed; anything else stays. Read it before committing.
 
 ## The API and the panel
-Neither has authentication: whoever reaches them can read every run, create
-runs, answer approvals and requeue dead runs. Keep them on this machine.
+With `REPLAY_API_TOKEN` empty there is no authentication: whoever reaches the
+port can read every run, create runs, answer approvals and requeue dead runs;
+keep it on this machine. With the token set, every request but `/healthz` needs
+it (Bearer, or the password of Basic auth). It is one shared secret compared in
+constant time; there are no accounts, no per-run access and no rate limit, and
+over plain HTTP it can be read on the way: use HTTPS (`deploy/VPS.md`).
+
+The model keys sit in the worker's environment. They are not written to the
+event log, but whoever can read the worker's environment can read them.
 
 The panel shows text written by users, models and tools. It is escaped, the
 page may load and run no script, and recognisable secrets are removed from what

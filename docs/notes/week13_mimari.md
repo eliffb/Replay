@@ -17,4 +17,6 @@ uv run replay llm check gemini-3.5-flash-lite
 LLM_PROVIDER=openai OPENAI_BASE_URL=http://localhost:11434/v1 uv run replay llm check llama3
 ```
 
+Token: `REPLAY_API_TOKEN` (ADR-014). Sunucu: `deploy/VPS.md`, `docker-compose.caddy.yml`.
+
 Ayrıntı: [rehber/24](rehber/24_saglayici_adaptorleri.md), ADR-013.

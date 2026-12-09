@@ -158,9 +158,12 @@ clock instead of waiting; fold and policy also have property-based tests
 
 ## Limitations
 
-- **No authentication.** The API and the panel show every run and let anyone
-  who reaches them create runs and answer approvals. They listen on `127.0.0.1`
-  only; put an authenticating proxy in front before exposing them.
+- **One shared token, no accounts.** With `REPLAY_API_TOKEN` set, the API and
+  the panel need it (Bearer, or the password of Basic auth in a browser). Left
+  empty there is no check, so keep the port on `127.0.0.1`. The token says who
+  may use the engine, not who did what; there are no users or per-run access.
+  For a server see [deploy/VPS.md](deploy/VPS.md) (written and checked locally,
+  not yet run on a real server).
 - **No exactly-once, and not for every tool.** A tool that can say whether a
   call happened (*reconcile*) or that is safe to repeat recovers by itself;
   for others, an unknown outcome waits for a person.
@@ -213,10 +216,13 @@ A failed run says why: `replay runs show <id>` prints the error message.
 and Anthropic (`claude-haiku-5-5`) were run end to end with real keys: tool
 calls, approval, a worker killed right after a payment, offline playback,
 re-execution and the production compose stack (notes in
-`docs/notes/gercek_model_denemesi.md`). The OpenAI-compatible adapter is covered
-only by unit tests built from the documented request and response formats, **not
-yet by a run against a real service**; run `replay llm check` with your own key
-or a local Ollama before relying on it.
+`docs/notes/gercek_model_denemesi.md`). The OpenAI-compatible adapter was run against
+Gemini's OpenAI-compatible endpoint (`LLM_PROVIDER=openai`,
+`OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai`),
+including a tool call; that found that such servers may return vendor data on a
+tool call which must be sent back, now handled. It has **not** been run against
+OpenAI itself or a local Ollama or vLLM: run `replay llm check` first. A real
+429 (rate limit) has not been provoked; that path is tested with a mock only.
 
 ## Permissions and approval
 
@@ -230,8 +236,8 @@ uv run replay approvals list
 uv run replay approvals approve <id> --by you     # or: reject, done
 ```
 
-The same is available as `GET`/`POST /runs/{id}/approvals`. The API has no
-authentication: keep it local. See the
+The same is available as `GET`/`POST /runs/{id}/approvals`. Set `REPLAY_API_TOKEN` to
+require a token (see Limitations), and read the
 [threat model](docs/threat-model.md).
 
 `.env.example` lists the settings.

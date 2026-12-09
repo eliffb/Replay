@@ -82,3 +82,17 @@ Docker prod yığını. Harcama birkaç bin token.
 
 Bulunan: `examples/run_agent.py` Gemini'ye sabitlenmişti; factory'ye bağlandı.
 Henüz denenmeyen: OpenAI-uyumlu adaptör (anahtar/Ollama yok) ve gerçek 429.
+
+## Üçüncü deneme: OpenAI formatı, Gemini'nin uyumluluk uç noktasında
+
+OpenAI'nin kendisi için anahtar yok; ama Gemini `https://generativelanguage.googleapis.com/v1beta/openai`
+adresinde OpenAI Chat Completions formatını konuşuyor. `LLM_PROVIDER=openai` ile:
+
+| Aşama | Sonuç |
+|---|---|
+| `llm check` | `ok`, 0,67 sn |
+| Araç çağrısı (`echo`) | İlk denemede **400**: "Function call is missing a thought_signature". Uç nokta, araç çağrısındaki `extra_content` alanını bir sonraki istekte geri istiyor. |
+| Düzeltme | `extra_content` artık `ToolCall.provider_metadata`'da saklanıp geri gönderiliyor (Gemini adaptöründeki `thoughtSignature` ile aynı fikir). Run `succeeded`. |
+
+Yani OpenAI-uyumlu adaptör artık bir gerçek servisle denendi, ama OpenAI'nin kendisiyle,
+Ollama ve vLLM ile **hâlâ denenmedi**. Gerçek 429 da tetiklenmedi.

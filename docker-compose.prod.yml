@@ -39,6 +39,7 @@ x-env: &env
   OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   REPLAY_LLM_TIMEOUT: ${REPLAY_LLM_TIMEOUT:-60}
+  REPLAY_API_TOKEN: ${REPLAY_API_TOKEN:-}
 
 services:
   postgres:

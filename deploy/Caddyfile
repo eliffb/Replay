@@ -1,0 +1,6 @@
+# HTTPS in front of the API and the panel. Caddy gets and renews the certificate
+# for REPLAY_DOMAIN by itself; the domain must already point at this server.
+{$REPLAY_DOMAIN} {
+	encode gzip
+	reverse_proxy api:8000
+}
