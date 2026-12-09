@@ -31,6 +31,23 @@ uç nokta `extra_content` içindeki `thought_signature`'ı geri istiyor. Çözü
 sağlayıcı verisini `provider_metadata` içinde opak taşımak. Birim test bunu sabitliyor
 (`test_vendor_extra_content_on_a_tool_call_comes_back`), ama bulgu ancak gerçek servisle çıktı.
 
+## Gerçek 429 ve kota
+Anthropic'e 200 paralel istekle gerçek 429 alındı (`retry-after` başlığı yok). Motor yük
+altında 7 kez yeniden denedi, 60/60 run bitti. OpenAI ise kredi bitince de 429 döndü
+(`insufficient_quota`): bu, beklemekle geçmez, o yüzden `LLMQuotaError` (yeniden denenmez)
+olarak ayrıldı. Ders: durum kodu yetmez, gövdeye de bakılır.
+
+## Anahtarı dosyadan okumak
+`env()` artık `NAME_FILE` biçimini de tanır: `ANTHROPIC_API_KEY_FILE=/run/secrets/x` dosyadan
+okur (Docker secret). `docker inspect` ve ortam listesinde görünmez. Compose dosyalarına henüz
+bağlanmadı; kod ve test hazır (`tests/unit/test_settings_file.py`).
+
+## Kurtarma gecikmesi neden kalıyor
+Temiz kapanışta (SIGTERM) worker eylemi bitirip çıkar. Gecikme yalnız ani çökmede (kill -9, bellek
+bitmesi) olur: ölü bir worker bildirim yapamaz, onu ancak lease ve mesaj zaman aşımı fark eder.
+`REPLAY_LEASE_SECONDS` ve `REPLAY_CLAIM_IDLE_SECONDS` düşürülebilir, ama yavaş ama canlı bir
+worker'ın işi yanlışlıkla alınır (fencing bunu güvenli yapar, yine de iş tekrarlanır).
+
 ## Kimlik doğrulama ve HTTPS (ADR-014)
 - `src/replay/auth.py`: `REPLAY_API_TOKEN` doluysa `/healthz` hariç her istek token ister
   (Bearer ya da Basic parolası; tarayıcı panel için kutuyu kendisi açar). Karşılaştırma
@@ -41,8 +58,9 @@ sağlayıcı verisini `provider_metadata` içinde opak taşımak. Birim test bun
 
 ## Dürüst sınır
 Anthropic adaptörü gerçek servisle denendi (araç çağrısı, onay, ödeme+çökme, Docker). OpenAI
-formatı yalnız Gemini'nin uyumluluk uç noktasında denendi; OpenAI'nin kendisi, Ollama, vLLM ve
-gerçek bir 429 denenmedi. README bunu açıkça söyler.
+formatı Gemini'nin uyumluluk uç noktasında ve yerel Ollama'da denendi; OpenAI'nin kendisinde
+hesapta kredi olmadığı için tamamlama görülemedi, vLLM denenmedi. Gerçek 429 Anthropic'te
+tetiklendi ve motor toparladı. README bunu açıkça söyler.
 
 ## Testler
 `test_llm_openai.py`, `test_llm_anthropic.py`, `test_llm_factory.py`, `test_llm_check.py`,

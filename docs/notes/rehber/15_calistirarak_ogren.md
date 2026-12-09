@@ -553,7 +553,7 @@ Komutlar [week12_mimari.md](../week12_mimari.md) içinde.
 | `LLM_PROVIDER=cokcuk` ile worker başlat | hemen çıkış, mesaj | yazım hatası ilk run'da değil başlangıçta yakalanır |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` açık, collector kapalı, worker başlat | tek uyarı, hızlı çıkış | bağlantı önce yoklanır |
 | Başarısız run'da `replay runs show <id>` | `why:` satırı | hata nedeni olay günlüğünden okunur |
-| Ollama çalışırken `LLM_PROVIDER=openai OPENAI_BASE_URL=http://localhost:11434/v1` ile `llm check <model>` | cevap | OpenAI-uyumlu adaptörün **gerçek** denemesi (bizim henüz yapmadığımız) |
+| Ollama çalışırken `LLM_PROVIDER=openai OPENAI_BASE_URL=http://localhost:11434/v1` ile `llm check <model>` | cevap | OpenAI-uyumlu adaptörün **gerçek** denemesi (yerel Ollama ile denendi: `qwen2.5:0.5b` araç çağırdı, `llama3:8b` araç desteklemediği için 400 verdi) |
 | `REPLAY_API_TOKEN=abc` ile API aç, `curl /runs`, sonra `-H "Authorization: Bearer abc"` | 401, sonra 200 | token olmadan hiçbir şey okunmaz; `/healthz` açık |
 | `bash deploy/smoke.sh` | son satır | token kontrolü de duman testinde |
 
