@@ -37,5 +37,10 @@ is `REPLAY_API_TOKEN` (the user name is ignored). The SDK and curl send it as
   accounts: it does not say who did what.
 - The model keys are in the worker's environment. Anyone who can run commands
   on the server can read them. Use keys with a spending limit.
+- To keep a key out of the environment, put it in a file and set
+  `ANTHROPIC_API_KEY_FILE=/run/secrets/anthropic` (any setting accepts a
+  `_FILE` form). With Docker secrets, add a `secrets:` entry to the worker
+  service in a compose override. This is supported by the code but not wired
+  into the compose files yet.
 - No rate limiting, no backups. Back up the `pgdata` volume yourself
   (`docker compose ... exec postgres pg_dump -U replay replay`).

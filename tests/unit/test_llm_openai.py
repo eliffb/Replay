@@ -16,6 +16,7 @@ from replay.llm.errors import (
     LLMAuthError,
     LLMInvalidResponseError,
     LLMNotFoundError,
+    LLMQuotaError,
     LLMRateLimitError,
 )
 from replay.llm.openai_compat import (
@@ -364,3 +365,14 @@ async def test_vendor_extra_content_on_a_tool_call_comes_back() -> None:
 
     returned = sent[1]["messages"][1]["tool_calls"][0]
     assert returned["extra_content"] == {"google": {"thought_signature": "sig"}}
+
+
+async def test_no_credit_left_is_not_a_rate_limit() -> None:
+    """Real OpenAI answer for an account without credit: HTTP 429, but final."""
+    body = {"error": {"type": "insufficient_quota", "code": "credit_balance_exhausted"}}
+    client = _client(lambda _: httpx.Response(429, json=body))
+
+    with pytest.raises(LLMQuotaError) as caught:
+        await client.complete(REQUEST)
+
+    assert caught.value.retryable is False

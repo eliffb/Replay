@@ -12,7 +12,11 @@ import httpx
 from pydantic import ValidationError
 
 from replay.idgen import IdGen
-from replay.llm.errors import LLMInvalidResponseError
+from replay.llm.errors import (
+    LLMInvalidResponseError,
+    LLMQuotaError,
+    LLMRateLimitError,
+)
 from replay.llm.http import post_json
 from replay.llm.types import (
     LLMRequest,
@@ -57,13 +61,19 @@ class OpenAIClient:
     async def complete(self, request: LLMRequest) -> LLMResponse:
         # A local server (Ollama) needs no key; do not send an empty one.
         headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
-        data = await post_json(
-            self._http,
-            self._url,
-            to_openai_request(request, self._max_tokens_field),
-            self._timeout,
-            headers=headers,
-        )
+        try:
+            data = await post_json(
+                self._http,
+                self._url,
+                to_openai_request(request, self._max_tokens_field),
+                self._timeout,
+                headers=headers,
+            )
+        except LLMRateLimitError as exc:
+            # OpenAI answers "no credit left" with 429 too; waiting cannot fix it.
+            if "insufficient_quota" in str(exc) or "credit_balance" in str(exc):
+                raise LLMQuotaError(str(exc)) from exc
+            raise
         return self._parse(data)
 
     def _parse(self, data: object) -> LLMResponse:

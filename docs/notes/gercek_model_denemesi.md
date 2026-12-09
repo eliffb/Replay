@@ -96,3 +96,22 @@ adresinde OpenAI Chat Completions formatını konuşuyor. `LLM_PROVIDER=openai` 
 
 Yani OpenAI-uyumlu adaptör artık bir gerçek servisle denendi, ama OpenAI'nin kendisiyle,
 Ollama ve vLLM ile **hâlâ denenmedi**. Gerçek 429 da tetiklenmedi.
+
+## Dördüncü deneme: Ollama, OpenAI hesabı, gerçek 429
+
+| Aşama | Sonuç |
+|---|---|
+| Ollama `qwen2.5:0.5b`, `llm check` | `ok` (ilk yükleme 39 sn) |
+| Ollama `qwen2.5:0.5b`, araç çağrısı (`echo`) | Run `succeeded`, 423 token |
+| Ollama `llama3:8b`, araç çağrısı | 400 "does not support tools": model araç desteklemiyor, run net mesajla `failed` (adaptör hatası değil, model sınırı) |
+| OpenAI (`gpt-4o-mini`, `gpt-4.1-mini`) | Hesapta kredi yok: **429** `insufficient_quota`. Tamamlama yapılamadı, yani OpenAI ile gerçek cevap görülmedi. |
+| Anthropic'e 200 paralel istek | 126-139'u 429 (`rate_limit_error`, eşzamanlı istek sınırı); cevapta `retry-after` **yok**, yalnızca `x-should-retry: true` |
+| Motor, yağmur sürerken 60 run, 3 worker | 7 kez 429 → `RetryScheduled` (`LLMRateLimitError`), **60/60 `succeeded`** |
+
+**Bulgu: kota bitti ≠ hız sınırı.** OpenAI "kredi yok"u da 429 ile söylüyor; motor bunu
+yeniden denenebilir sayıyordu, ama beklemek çözmez. `LLMQuotaError` (yeniden denenmez)
+eklendi ve `llm check` artık bunu doğru adla gösterir.
+
+**Eksik:** OpenAI'nin gerçek cevabıyla bir tamamlama (hesaba kredi eklenince tekrar denenebilir),
+vLLM. Kurulum hatası dersi: eski bir API süreci aynı portu tutuyordu ve run'lar yanlış
+veritabanına gitti; deney öncesi eski süreçler kapatılmalı.

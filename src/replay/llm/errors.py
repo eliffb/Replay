@@ -48,5 +48,13 @@ class LLMAuthError(NonRetryableLLMError):
     """HTTP 401/403, or what a provider says with another code about a bad key."""
 
 
+class LLMQuotaError(NonRetryableLLMError):
+    """The account has no credit or quota left.
+
+    Some providers answer this with HTTP 429, like a rate limit, but waiting
+    does not help: someone has to add credit.
+    """
+
+
 class LLMInvalidResponseError(NonRetryableLLMError):
     """The provider answered with something we cannot understand."""

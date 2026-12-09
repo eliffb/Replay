@@ -49,7 +49,9 @@ constant time; there are no accounts, no per-run access and no rate limit, and
 over plain HTTP it can be read on the way: use HTTPS (`deploy/VPS.md`).
 
 The model keys sit in the worker's environment. They are not written to the
-event log, but whoever can read the worker's environment can read them.
+event log, but whoever can read the worker's environment can read them. Any setting also
+accepts a `NAME_FILE` form that reads the value from a file (a Docker secret),
+which keeps it out of `docker inspect`; the compose files do not use it yet.
 
 The panel shows text written by users, models and tools. It is escaped, the
 page may load and run no script, and recognisable secrets are removed from what

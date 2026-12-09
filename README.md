@@ -212,17 +212,17 @@ uv run replay llm check <model-name>
 
 A failed run says why: `replay runs show <id>` prints the error message.
 
-**What has been tried.** Gemini (`gemini-3.5-flash-lite`, `gemini-3.5-flash`)
-and Anthropic (`claude-haiku-5-5`) were run end to end with real keys: tool
-calls, approval, a worker killed right after a payment, offline playback,
-re-execution and the production compose stack (notes in
-`docs/notes/gercek_model_denemesi.md`). The OpenAI-compatible adapter was run against
-Gemini's OpenAI-compatible endpoint (`LLM_PROVIDER=openai`,
-`OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai`),
-including a tool call; that found that such servers may return vendor data on a
-tool call which must be sent back, now handled. It has **not** been run against
-OpenAI itself or a local Ollama or vLLM: run `replay llm check` first. A real
-429 (rate limit) has not been provoked; that path is tested with a mock only.
+**What has been tried.** With real keys or servers, end to end (tool calls,
+approval, a worker killed right after a payment, offline playback,
+re-execution, the production compose stack): Gemini (`gemini-3.5-flash-lite`,
+`gemini-3.5-flash`) and Anthropic (`claude-haiku-5-5`). The OpenAI format was
+run against Gemini's OpenAI-compatible endpoint and against a local Ollama
+(`qwen2.5:0.5b` made a tool call; `llama3:8b` answered that it does not support
+tools, and the run failed with that message). OpenAI's own service was reached
+but the account had no credit, so no completion was made there; vLLM was not
+tried. A real rate limit was provoked on Anthropic (about 60% of 200 parallel
+requests got HTTP 429): the engine scheduled retries and all 60 runs
+that were going on at the time succeeded. Notes: `docs/notes/gercek_model_denemesi.md`.
 
 ## Permissions and approval
 
