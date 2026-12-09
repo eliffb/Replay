@@ -25,10 +25,24 @@ sadece çeviri yapar; motor değişmez. Sağlayıcıya özel, geri gönderilmesi
 4. **Telemetri kapalıyken gürültü** → `collector_reachable` ile önce yokla; yoksa tek uyarı. Export zaman aşımı 5 sn.
 5. **Sabit zaman aşımı** → `REPLAY_LLM_TIMEOUT`, geçersizse worker başlangıçta çıkar.
 
+## Gerçek denemede çıkan ders: uyumlu ≠ aynı
+OpenAI formatını Gemini'nin uyumluluk uç noktasında denedik: araç çağrısı 400 verdi, çünkü
+uç nokta `extra_content` içindeki `thought_signature`'ı geri istiyor. Çözüm: bilmediğimiz
+sağlayıcı verisini `provider_metadata` içinde opak taşımak. Birim test bunu sabitliyor
+(`test_vendor_extra_content_on_a_tool_call_comes_back`), ama bulgu ancak gerçek servisle çıktı.
+
+## Kimlik doğrulama ve HTTPS (ADR-014)
+- `src/replay/auth.py`: `REPLAY_API_TOKEN` doluysa `/healthz` hariç her istek token ister
+  (Bearer ya da Basic parolası; tarayıcı panel için kutuyu kendisi açar). Karşılaştırma
+  `secrets.compare_digest` ile, yani süreden bilgi sızmaz.
+- SDK token'ı otomatik yollar. `deploy/smoke.sh` 401/401/200'ü kontrol eder.
+- HTTPS uygulamada değil: `docker-compose.caddy.yml` + `deploy/Caddyfile`, rehber `deploy/VPS.md`.
+- Sınır: tek ortak sır, hesap yok, hız sınırı yok; gerçek sunucuda henüz çalıştırılmadı.
+
 ## Dürüst sınır
-OpenAI ve Anthropic adaptörleri **gerçek servise karşı denenmedi**; testleri sağlayıcıların
-belgelenmiş formatından elle yazıldı. README bunu açıkça söyler. Gerçek anahtarınızla
-`replay llm check` çalıştırmadan "çalışıyor" denemez.
+Anthropic adaptörü gerçek servisle denendi (araç çağrısı, onay, ödeme+çökme, Docker). OpenAI
+formatı yalnız Gemini'nin uyumluluk uç noktasında denendi; OpenAI'nin kendisi, Ollama, vLLM ve
+gerçek bir 429 denenmedi. README bunu açıkça söyler.
 
 ## Testler
 `test_llm_openai.py`, `test_llm_anthropic.py`, `test_llm_factory.py`, `test_llm_check.py`,
