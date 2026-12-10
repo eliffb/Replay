@@ -25,8 +25,26 @@ token ile çalıştı, yedek alınıp geçici veritabanına geri yüklendi (run 
 **Yedek geri yüklenmedikçe yedek sayılmaz**: bu yüzden geçici veritabanına geri yükleyip sayıları
 karşılaştırdık. Yedekler verinin olduğu diskte durur: sunucu kaybına karşı başka yere kopyalanmalı.
 
+## Üç eksik kapatıldı
+**1. Alarm.** `.github/workflows/uptime.yml`: GitHub her 15 dakikada sunucuya dışarıdan bakar
+(API cevap veriyor mu, sertifika geçerli mi, token'la veritabanı cevap veriyor mu, token hâlâ
+isteniyor mu). Başarısız çalışma = alarm; GitHub e-posta atar. Sunucu adresi koda yazılmaz:
+depo değişkeni `REPLAY_URL`, isteğe bağlı gizli `REPLAY_API_TOKEN` (siz GitHub ayarlarından eklersiniz).
+Sınır: zamanlı çalışmalar gecikebilir, 60 gün push yoksa kapanır, worker'ın öldüğünü API ayaktayken
+göremez. Sunucu içinden alarm gönderemezsiniz çünkü sunucu düşünce o da düşer: kontrol **dışarıdan** olmalı.
+
+**2. Yedek başka yerde.** `deploy/pull-backups.sh` (kendi bilgisayarınızdan çalışır): yeni yedekleri
+SSH ile çeker, her dosyanın okunabilir bir gzip olduğunu doğrular, bozuksa siler ve hata verir, 30 gün saklar.
+İkinci çalıştırmada aynı dosyayı tekrar çekmez. Sınır: bilgisayarınız açıkken çalışır, yani servis değil
+ikinci bir kopyadır.
+
+**3. "Hesap".** `REPLAY_API_TOKENS=alice:<token>,bob:<token>`. Sunucu ismi **token'dan** okur; onay
+kaydına istemcinin yazdığı `decided_by` değil gerçek isim yazılır, yani Bob, Alice adına onaylayamaz.
+Bozuk bir girdi atlanır; hiç geçerli girdi kalmazsa kimse giremez (yazım hatası API'yi açmasın).
+Bu hesap sistemi değil: rol, süre sonu, parola sıfırlama yok; token'ı olan her şeyi yapabilir.
+
 ## Hâlâ eksik
-İzleme ve alarm yok, hesap sistemi yok (tek token), hız sınırı yok, yedek başka diske gitmiyor.
+Worker/disk izleme, roller, hız sınırı, otomatik (zamanlanmış) yedek çekme.
 
 ## Lab 22: Sunucuyu yokla
 | Deney | Bak | Anlaman gereken |
@@ -36,3 +54,6 @@ karşılaştırdık. Yedekler verinin olduğu diskte durur: sunucu kaybına kar�
 | `curl https://<alan>/healthz` | 200 | sağlık ucu açık (kasıtlı) |
 | Sunucuda `bash deploy/backup.sh`, sonra `ls ~/backups` | yeni dosya | yedek çalışıyor |
 | `crontab -l` | 03:15 satırı | gece otomatik |
+| Kendi bilgisayarında `REPLAY_SSH=... bash deploy/pull-backups.sh` iki kez | "copied 1 new", sonra "copied 0 new" | yalnızca yeni dosya çekilir |
+| `REPLAY_API_TOKENS=a:<16+ karakter>,b:<...>` ile API aç; Bob'un token'ıyla onay ver, gövdede `decided_by` olarak başka ad yaz | olay günlüğünde `ApprovalDecided.decided_by` | ad token'dan gelir, istemci yalan söyleyemez |
+| `REPLAY_API_TOKENS=a:kisa` (15 karakter altı) | tüm istekler 401 | bozuk ayar kapıyı açmaz |

@@ -49,7 +49,7 @@ anlatabilmek ve testlerinden birini bozup neden bozulduğunu söyleyebilmek.
 | 22 | [Chaos testi, SDK, panel](22_chaos_sdk_panel.md) | `chaos/`, `sdk/`, `panel/`, `examples/issue_triage/` | 11 |
 | 23 | [Paketleme, compose, duman testi, README](23_docker_deploy_readme.md) | `Dockerfile`, `docker-compose.prod.yml`, `deploy/`, `README.md`, `tests/test_readme_claims.py` | 12 |
 | 24 | [Sağlayıcı adaptörleri ve gerçek model düzeltmeleri](24_saglayici_adaptorleri.md) | `llm/factory.py`, `llm/openai_compat.py`, `llm/anthropic.py`, `llm/check.py`, `obs/setup.py` | 13 |
-| 25 | [Gerçek sunucuya kurulum](25_sunucu_kurulumu.md) | `deploy/VPS.md`, `deploy/backup.sh`, `docker-compose.caddy.yml` | 13 |
+| 25 | [Gerçek sunucuya kurulum](25_sunucu_kurulumu.md) | `deploy/VPS.md`, `deploy/backup.sh`, `deploy/pull-backups.sh`, `auth.py`, `uptime.yml` | 13 |
 
 Yazılış sırasıyla okuyacaksan 16–25'ü 11'den sonra oku.
 
