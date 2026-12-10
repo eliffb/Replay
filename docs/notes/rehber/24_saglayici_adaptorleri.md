@@ -54,7 +54,7 @@ worker'ın işi yanlışlıkla alınır (fencing bunu güvenli yapar, yine de i�
   `secrets.compare_digest` ile, yani süreden bilgi sızmaz.
 - SDK token'ı otomatik yollar. `deploy/smoke.sh` 401/401/200'ü kontrol eder.
 - HTTPS uygulamada değil: `docker-compose.caddy.yml` + `deploy/Caddyfile`, rehber `deploy/VPS.md`.
-- Sınır: tek ortak sır, hesap yok, hız sınırı yok; gerçek sunucuda henüz çalıştırılmadı.
+- Sınır: tek ortak sır, hesap yok, hız sınırı yok. Gerçek sunucuda sonradan denendi: [25](25_sunucu_kurulumu.md).
 
 ## Dürüst sınır
 Anthropic adaptörü gerçek servisle denendi (araç çağrısı, onay, ödeme+çökme, Docker). OpenAI
