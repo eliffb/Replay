@@ -73,15 +73,52 @@ mkdir -p ~/backups
 `deploy/backup.sh` writes a compressed dump and keeps seven days. A dump that
 is nearly empty is thrown away and reported as a failure. Restoring was tried
 into a scratch database: the run count matched. The backups live on the same
-disk as the data; copy them elsewhere to survive losing the server.
+disk as the data: see *Off-site backups*.
+
+## Off-site backups
+The server keeps its own backups, which die with the server. Copy them to your
+own computer: `deploy/pull-backups.sh` pulls the new files over SSH, checks
+that each is a readable gzip and keeps 30 days there.
+```bash
+REPLAY_SSH=ubuntu@<server ip> REPLAY_SSH_KEY=~/.ssh/<your key> bash deploy/pull-backups.sh
+```
+Run it by hand now and then, or on a schedule (Windows: Task Scheduler running
+`bash deploy/pull-backups.sh`; Linux and macOS: cron). It only works while your
+computer is on, so it is a second copy, not a service. The dumps hold prompts
+and results: keep them where only you can read them.
+
+## An alarm when the server is down
+`.github/workflows/uptime.yml` looks at the server from GitHub every 15
+minutes: the API answers over HTTPS with a valid certificate, the database
+answers (with a token), and the token is still required. A failed run is the
+alarm: GitHub emails whoever last edited the schedule, if Actions notifications
+are on. Nothing runs until you set, in the repository's *Settings, Secrets and
+variables, Actions*:
+- variable `REPLAY_URL` = `https://replay.example.com`
+- secret `REPLAY_API_TOKEN` = the token (optional; it adds the database check)
+
+GitHub may delay scheduled runs by several minutes and turns them off after 60
+days without any push to a public repository. It cannot tell you that a worker
+died while the API is up; look at the panel for that.
+
+## One token per person
+Instead of one shared secret, give each person their own in `.env.prod`:
+```
+REPLAY_API_TOKENS=alice:<openssl rand -hex 24>,bob:<openssl rand -hex 24>
+```
+The name behind the token is who is acting. When someone answers an approval
+the record says who really did, whatever the client wrote in `decided_by`, and
+runs, approvals and requeues are logged with the name. To take someone out,
+delete their entry and restart the API. These are named secrets, not accounts:
+no roles (everyone can do everything), no expiry, no password reset.
 
 ## What protects it, and what does not
 - Only Caddy listens publicly. The API still publishes `127.0.0.1:8000` only.
-- Every request but `/healthz` needs the token. It is one shared secret, not
-  accounts: it does not say who did what. There is no rate limiting.
+- Every request but `/healthz` needs a token (shared, or one per person). There
+  are no roles and no rate limiting.
 - The model keys are in the worker's environment. Anyone who can run commands
   on the server can read them. Use keys with a spending limit set at the
   provider. Any setting also accepts a `_FILE` form (a Docker secret), not
   wired into the compose files yet.
-- Security updates install themselves (`unattended-upgrades`); the system is
-  not monitored, and nothing alerts you when it is down.
+- Security updates install themselves (`unattended-upgrades`). Outside checks
+  tell you when the API is down; nothing watches the workers or the disk.

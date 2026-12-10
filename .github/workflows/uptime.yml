@@ -1,0 +1,37 @@
+name: Uptime
+
+# Looks at a running server from the outside every 15 minutes. A failed run is
+# the alarm: GitHub emails whoever last edited this schedule (turn on Actions
+# notifications in your GitHub settings). Nothing is checked until the
+# repository variable REPLAY_URL is set, e.g. https://replay.example.com
+# (Settings, Secrets and variables, Actions). The optional secret
+# REPLAY_API_TOKEN lets the check also read the database through the API.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the server
+        env:
+          URL: ${{ vars.REPLAY_URL }}
+          TOKEN: ${{ secrets.REPLAY_API_TOKEN }}
+        run: |
+          if [ -z "$URL" ]; then
+            echo "::notice::REPLAY_URL is not set, nothing to check"
+            exit 0
+          fi
+          # Reachable, valid certificate, the API is up.
+          curl -fsS --max-time 20 --retry 2 --retry-delay 10 "$URL/healthz" > /dev/null
+          # The database answers (needs the token): a running API is not enough.
+          if [ -n "$TOKEN" ]; then
+            curl -fsS --max-time 20 --retry 2 --retry-delay 10 \
+              -H "Authorization: Bearer $TOKEN" "$URL/runs?limit=1" > /dev/null
+          fi
+          # The token must still be required.
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$URL/runs?limit=1")
+          [ "$code" = 401 ] || { echo "::error::/runs answered $code without a token"; exit 1; }
+          echo "ok"

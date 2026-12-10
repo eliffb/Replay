@@ -45,8 +45,11 @@ With `REPLAY_API_TOKEN` empty there is no authentication: whoever reaches the
 port can read every run, create runs, answer approvals and requeue dead runs;
 keep it on this machine. With the token set, every request but `/healthz` needs
 it (Bearer, or the password of Basic auth). It is one shared secret compared in
-constant time; there are no accounts, no per-run access and no rate limit, and
-over plain HTTP it can be read on the way: use HTTPS (`deploy/VPS.md`).
+constant time. `REPLAY_API_TOKENS` gives each person their own token, and the
+server records the name behind it when an approval is answered, so one person
+cannot sign as another. There are still no roles (a token can do everything),
+no expiry, no per-run access and no rate limit, and over plain HTTP a token can
+be read on the way: use HTTPS (`deploy/VPS.md`).
 
 The model keys sit in the worker's environment. They are not written to the
 event log, but whoever can read the worker's environment can read them. Any setting also

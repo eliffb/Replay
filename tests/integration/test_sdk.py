@@ -208,3 +208,61 @@ def test_llm_check_cli(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LLM_PROVIDER", "nope")
     typo = runner.invoke(app, ["llm", "check", "m"])
     assert typo.exit_code == 1 and "LLM_PROVIDER" in typo.output
+
+
+async def test_the_approval_records_who_really_answered(
+    local_database: None,
+    make_worker: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+    from fastapi import FastAPI
+
+    from replay.auth import TokenMiddleware
+    from replay.routes import close_pool, router
+
+    alice, bob = "a" * 20, "b" * 20
+    monkeypatch.setenv("REPLAY_API_TOKEN", "")
+    monkeypatch.setenv("REPLAY_API_TOKENS", f"alice:{alice},bob:{bob}")
+    app = FastAPI()
+    app.add_middleware(TokenMiddleware)
+    app.include_router(router)
+    worker: Worker = make_worker("w1", clock=SystemClock())  # type: ignore[operator]
+    transport = httpx.ASGITransport(app=app)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            created = await c.post(
+                "/runs",
+                headers={"Authorization": f"Bearer {alice}"},
+                json={
+                    "agent_def": {
+                        "model": "payment",
+                        "allowed_tools": ["fake_payment"],
+                    },
+                    "input": {"prompt": "pay"},
+                },
+            )
+            run_id = created.json()["id"]
+            await worker.run_once()
+            listed = await c.get(f"/runs/{run_id}/approvals", headers=_auth(alice))
+            asked = listed.json()
+            answer = await c.post(
+                f"/runs/{run_id}/approvals",
+                headers=_auth(bob),
+                json={
+                    "tool_call_id": asked[0]["tool_call_id"],
+                    "decision": "approve",
+                    "decided_by": "somebody-else",
+                },
+            )
+            events = (await c.get(f"/runs/{run_id}/events", headers=_auth(bob))).json()
+    finally:
+        close_pool()
+
+    assert answer.status_code == 200
+    decided = [e["payload"] for e in events if e["type"] == "ApprovalDecided"]
+    assert [e["decided_by"] for e in decided] == ["bob"]
+
+
+def _auth(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}

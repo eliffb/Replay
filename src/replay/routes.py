@@ -1,10 +1,11 @@
+import logging
 import threading
 from contextlib import AbstractContextManager
 from dataclasses import asdict
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -66,8 +67,17 @@ class CreateRunRequest(BaseModel):
     input: RunInput
 
 
+logger = logging.getLogger(__name__)
+
+
+def actor(request: Request) -> str | None:
+    """Who the token says is calling; None when the API is not protected."""
+    user: str | None = getattr(request.state, "user", None)
+    return user
+
+
 @router.post("/runs", status_code=201)
-def create_run(request: CreateRunRequest) -> dict[str, str]:
+def create_run(body: CreateRunRequest, request: Request) -> dict[str, str]:
     run_id = id_gen.new_id()
     now = clock.now()
 
@@ -76,10 +86,11 @@ def create_run(request: CreateRunRequest) -> dict[str, str]:
             runs.create_run(
                 conn,
                 run_id,
-                request.agent_def.model_dump(mode="json"),
-                request.input.model_dump(mode="json"),
+                body.agent_def.model_dump(mode="json"),
+                body.input.model_dump(mode="json"),
                 now,
             )
+        logger.info("Run %s created by %s", run_id, actor(request) or "-")
 
         return {"id": str(run_id), "status": RunStatus.PENDING.value}
 
@@ -143,9 +154,9 @@ def list_dead_letters(limit: int = _LIMIT) -> list[dict[str, object]]:
         return [asdict(x) for x in dead_letters.open_letters(conn, limit)]
 
 
-# No authentication, like the approvals below: local use only.
 @router.post("/runs/{run_id}/requeue")
-def requeue_run(run_id: UUID) -> dict[str, str]:
+def requeue_run(run_id: UUID, request: Request) -> dict[str, str]:
+    logger.info("Requeue of %s asked by %s", run_id, actor(request) or "-")
     with connection() as conn:
         try:
             runs.requeue(conn, run_id, clock.now())
@@ -258,9 +269,13 @@ def get_approvals(run_id: UUID) -> list[dict[str, object]]:
         return [asdict(question) for question in approvals.pending(conn, run_id)]
 
 
-# No authentication yet: whoever can reach the API can approve. Local use only.
 @router.post("/runs/{run_id}/approvals")
-def post_approval(run_id: UUID, answer: ApprovalAnswer) -> dict[str, str]:
+def post_approval(
+    run_id: UUID, answer: ApprovalAnswer, request: Request
+) -> dict[str, str]:
+    # With named tokens the record says who really answered, whatever the
+    # client wrote in `decided_by`.
+    decided_by = actor(request) or answer.decided_by
     with connection() as conn:
         try:
             runs.decide_approval(
@@ -268,7 +283,7 @@ def post_approval(run_id: UUID, answer: ApprovalAnswer) -> dict[str, str]:
                 run_id,
                 answer.tool_call_id,
                 answer.decision,
-                answer.decided_by,
+                decided_by,
                 clock.now(),
                 answer.comment,
             )
@@ -276,4 +291,5 @@ def post_approval(run_id: UUID, answer: ApprovalAnswer) -> dict[str, str]:
             raise HTTPException(status_code=404, detail="Run not found") from None
         except runs.ApprovalError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
+    logger.info("Approval of %s: %s by %s", run_id, answer.decision, decided_by)
     return {"id": str(run_id), "status": RunStatus.RUNNING.value}

@@ -158,13 +158,18 @@ clock instead of waiting; fold and policy also have property-based tests
 
 ## Limitations
 
-- **One shared token, no accounts.** With `REPLAY_API_TOKEN` set, the API and
-  the panel need it (Bearer, or the password of Basic auth in a browser). Left
-  empty there is no check, so keep the port on `127.0.0.1`. The token says who
-  may use the engine, not who did what; there are no users or per-run access.
+- **Tokens, not accounts.** With `REPLAY_API_TOKEN` (shared) or
+  `REPLAY_API_TOKENS` (one per person, `alice:<token>,bob:<token>`) set, the
+  API and the panel need one (Bearer, or the password of Basic auth in a
+  browser). An approval records the name behind the token, not what the client
+  claims. Left empty there is no check, so keep the port on `127.0.0.1`. There
+  are no roles, no expiry and no per-run access: everyone with a token can do
+  everything.
   For a server see [deploy/VPS.md](deploy/VPS.md): it was run on a small Arm VM
-  behind HTTPS with real Claude runs and a nightly backup (no monitoring, no
-  alerts).
+  behind HTTPS with real Claude runs, a nightly backup, a script that copies
+  backups to your own computer, and an outside uptime check on GitHub (you set
+  it up by adding the server's address as a repository variable). Nothing
+  watches the workers or the disk.
 - **No exactly-once, and not for every tool.** A tool that can say whether a
   call happened (*reconcile*) or that is safe to repeat recovers by itself;
   for others, an unknown outcome waits for a person.
