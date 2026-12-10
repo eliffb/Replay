@@ -25,5 +25,6 @@ access) are a product of their own and out of scope.
 - One secret for everybody: it says who may use the engine, not who did what.
 - No rate limiting, so a leaked token or a guessed one can be tried quickly;
   use a long random token.
-- Not yet run on a real server: only `compose config`, `caddy validate` and
-  the local smoke test were run.
+- Run on a real server afterwards (Oracle Cloud Arm VM, DuckDNS name): the
+  certificate was issued, 401 without a token and 200 with it, SDK over HTTPS
+  worked. Details and pitfalls are in `deploy/VPS.md`.

@@ -162,8 +162,9 @@ clock instead of waiting; fold and policy also have property-based tests
   the panel need it (Bearer, or the password of Basic auth in a browser). Left
   empty there is no check, so keep the port on `127.0.0.1`. The token says who
   may use the engine, not who did what; there are no users or per-run access.
-  For a server see [deploy/VPS.md](deploy/VPS.md) (written and checked locally,
-  not yet run on a real server).
+  For a server see [deploy/VPS.md](deploy/VPS.md): it was run on a small Arm VM
+  behind HTTPS with real Claude runs and a nightly backup (no monitoring, no
+  alerts).
 - **No exactly-once, and not for every tool.** A tool that can say whether a
   call happened (*reconcile*) or that is safe to repeat recovers by itself;
   for others, an unknown outcome waits for a person.
