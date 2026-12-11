@@ -12,6 +12,10 @@ It is a learning project about the backend side of agents: event sourcing,
 queues, leases and fencing, idempotency, fault injection. It is not a product,
 and it is honest about what it does not do ([Limitations](#limitations)).
 
+**Live demo: <https://replay.elifbarlik.dev/panel>** (read-only). It shows real runs of the engine, including one where a worker was killed right after a payment: the run was taken over by another worker, finished, and the payment appears once in the ledger. The demo uses a scripted mock model, so it costs nothing and shows engine behaviour, not model quality. The API and anything that changes data are closed to the public.
+
+**What it shows, in numbers** (details and tests below): 100 random worker kills with no side effect done twice · 8 invariants, each checked by a named test · throughput 13 → 37 runs/s from 1 → 4 worker processes after profiling · a chaos run that kills workers, Redis, Postgres and the model while new runs arrive, with 7 checks passing.
+
 - [Quick start](#quick-start) · [Architecture](#architecture) ·
   [What is guaranteed, and the tests that show it](#guarantees) ·
   [Limitations](#limitations)
