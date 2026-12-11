@@ -18,10 +18,21 @@
   .waiting_approval { color: #a15c00; }
   .old { background: #c0392b22; }
   .new { background: #1a7f3722; }
+  .demo { border: 1px solid #8886; border-radius: .4rem; padding: .6rem .9rem; margin-bottom: 1rem; }
 </style>
 </head>
 <body>
 <p><a href="/panel">Replay</a></p>
+{% if demo %}
+<div class="demo">
+<strong>Read-only demo.</strong> These are recorded runs of Replay, a durable
+runtime for AI agents, made with a scripted mock model (no real LLM). Open a run
+to see its timeline. Try the one where a worker was killed right after a payment:
+a second worker took over and the payment happened once. You cannot start runs
+or answer approvals here.
+<a href="https://github.com/eliffb/Replay">Source on GitHub</a>
+</div>
+{% endif %}
 {% block body %}{% endblock %}
 </body>
 </html>

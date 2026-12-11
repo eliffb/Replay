@@ -20,6 +20,7 @@ from replay.events import EventBase
 from replay.replay.diff import behaviour, compare
 from replay.replay.recording import Recording, load_recording, scrub
 from replay.routes import connection
+from replay.settings import env
 from replay.store import approvals, runs
 from replay.store.events import RunNotFoundError
 from replay.tools.redact import clean_result
@@ -45,7 +46,8 @@ _QUIET = {"event_type", "run_id", "schema_version", "request"}
 
 
 def _page(name: str, status_code: int = 200, **values: object) -> HTMLResponse:
-    html = _templates.get_template(name).render(**values)
+    demo = env("REPLAY_PUBLIC_PANEL", "") == "1"
+    html = _templates.get_template(name).render(demo=demo, **values)
     return HTMLResponse(html, status_code=status_code, headers=_HEADERS)
 
 
