@@ -26,10 +26,11 @@
 {% if demo %}
 <div class="demo">
 <strong>Read-only demo.</strong> These are recorded runs of Replay, a durable
-runtime for AI agents, made with a scripted mock model (no real LLM). Open a run
-to see its timeline. Try the one where a worker was killed right after a payment:
-a second worker took over and the payment happened once. You cannot start runs
-or answer approvals here.
+runtime for AI agents. Most use a scripted mock model; a few early test runs
+(model <code>claude-haiku-5-5</code>) used a real one. Open a run to see its
+timeline. Try the one where a worker was killed right after a payment: a second
+worker took over and the payment happened once. You cannot start runs or answer
+approvals here.
 <a href="https://github.com/eliffb/Replay">Source on GitHub</a>
 </div>
 {% endif %}
