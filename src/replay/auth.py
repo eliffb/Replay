@@ -6,7 +6,8 @@ needs a token, as `Authorization: Bearer <token>` (the SDK and curl) or as the
 password of HTTP Basic auth (a browser asks for it by itself; the user name
 typed there is ignored). Neither set: no check, which is right for a process
 that only listens on this machine. /healthz stays open so that a container
-health check works.
+health check works. REPLAY_PUBLIC_PANEL=1 also opens the read-only panel pages
+(GET /panel, /panel/runs/<id>, /panel/diff) for a public demo; nothing else.
 
 These are named secrets, not accounts: no passwords to reset, no roles, no
 expiry. What the name buys is a record of who answered an approval, because the
@@ -27,6 +28,11 @@ from replay.settings import env
 logger = logging.getLogger(__name__)
 
 OPEN_PATHS = frozenset({"/healthz"})
+# REPLAY_PUBLIC_PANEL=1 opens exactly these read-only pages, and only for GET and
+# HEAD. Every other path, and every other method, still needs a token.
+PUBLIC_PANEL = re.compile(
+    r"/panel/?|/panel/diff|/panel/runs/[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}"
+)
 SHARED_NAME = "shared"
 MIN_TOKEN_LENGTH = 16
 _NAME = re.compile(r"[A-Za-z0-9_.-]{1,40}")
@@ -82,13 +88,27 @@ def presented_token(header: str) -> str:
     return ""
 
 
+def is_public_panel(scope: Scope) -> bool:
+    """True for a read-only panel page when the operator has opted in."""
+    return (
+        env("REPLAY_PUBLIC_PANEL", "") == "1"
+        and scope["method"] in ("GET", "HEAD")
+        and PUBLIC_PANEL.fullmatch(scope["path"]) is not None
+    )
+
+
 class TokenMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         tokens = configured_tokens()
-        if scope["type"] != "http" or tokens is None or scope["path"] in OPEN_PATHS:
+        if (
+            scope["type"] != "http"
+            or tokens is None
+            or scope["path"] in OPEN_PATHS
+            or is_public_panel(scope)
+        ):
             await self.app(scope, receive, send)
             return
         headers = dict(scope["headers"])

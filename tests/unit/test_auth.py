@@ -19,6 +19,17 @@ def _app() -> FastAPI:
     def secret() -> str:
         return "data"
 
+    @app.get("/panel")
+    @app.get("/panel/diff")
+    @app.get("/panel/runs/{run_id}")
+    @app.post("/panel/runs/{run_id}")
+    def panel(run_id: str = "") -> str:
+        return "page"
+
+    @app.post("/runs")
+    def create() -> str:
+        return "created"
+
     return app
 
 
@@ -115,3 +126,49 @@ async def test_the_name_reaches_the_route(monkeypatch: pytest.MonkeyPatch) -> No
         none = await c.get("/me")
 
     assert (bob.text, basic.text, none.status_code) == ('"bob"', '"alice"', 401)
+
+
+_RUN = "/panel/runs/123e4567-e89b-12d3-a456-426614174000"
+
+
+async def test_public_panel_is_closed_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("REPLAY_API_TOKEN", "s3cret")
+    monkeypatch.delenv("REPLAY_PUBLIC_PANEL", raising=False)
+
+    assert (await _get("/panel")).status_code == 401
+    assert (await _get(_RUN)).status_code == 401
+
+
+async def test_public_panel_opens_only_the_read_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("REPLAY_API_TOKEN", "s3cret")
+    monkeypatch.setenv("REPLAY_PUBLIC_PANEL", "1")
+
+    for path in ("/panel", "/panel/diff", _RUN):
+        assert (await _get(path)).status_code == 200, path
+    # The framework redirects /panel/ to /panel: it got past the token check.
+    assert (await _get("/panel/")).status_code == 307
+    for path in (
+        "/secret",
+        "/panel/../secret",
+        "/panel/runs/not-a-uuid",
+        _RUN + "/x",
+        "/panelx",
+        "/panel%2f..%2fsecret",
+    ):
+        assert (await _get(path)).status_code in (401, 404), path
+    assert (await _get("/secret")).status_code == 401
+
+
+async def test_public_panel_never_opens_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("REPLAY_API_TOKEN", "s3cret")
+    monkeypatch.setenv("REPLAY_PUBLIC_PANEL", "1")
+    transport = httpx.ASGITransport(app=_app())
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        assert (await client.post(_RUN)).status_code == 401
+        assert (await client.post("/runs")).status_code == 401
+        assert (await client.delete(_RUN)).status_code == 401
