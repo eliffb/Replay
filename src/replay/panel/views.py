@@ -21,7 +21,7 @@ from replay.replay.diff import behaviour, compare
 from replay.replay.recording import Recording, load_recording, scrub
 from replay.routes import connection
 from replay.settings import env
-from replay.store import approvals, runs
+from replay.store import approvals, leases, runs
 from replay.store.events import RunNotFoundError
 from replay.tools.redact import clean_result
 
@@ -59,7 +59,10 @@ def _problem(message: str, status_code: int) -> HTMLResponse:
 def run_list(limit: int = Query(default=50, ge=1, le=500)) -> HTMLResponse:
     with connection() as conn:
         rows = runs.list_runs(conn, limit)
-    return _page("list.html", runs=rows)
+        taken = leases.takeovers(conn)
+    # Takeovers first: they are what the engine is for. The sort is stable.
+    rows.sort(key=lambda run: run.id not in taken)
+    return _page("list.html", runs=rows, taken=taken)
 
 
 def _read(conn: psycopg.Connection, run_id: UUID) -> Recording:
@@ -87,6 +90,13 @@ def run_page(run_id: UUID) -> HTMLResponse:
             recording = _read(conn, run_id)
             times = _times(conn, run_id)
             waiting = approvals.pending(conn, run_id)
+            takeover = leases.takeovers(conn).get(run_id)
+            calls = conn.execute(
+                "SELECT tool, count(*) FROM tool_executions "
+                "WHERE run_id = %s AND status = 'SUCCEEDED' "
+                "GROUP BY tool ORDER BY tool",
+                (run_id,),
+            ).fetchall()
             others = runs.list_runs(conn, 30)
         state = fold(recording.events)
         did = behaviour(recording.events)
@@ -113,6 +123,8 @@ def run_page(run_id: UUID) -> HTMLResponse:
         steps=steps,
         did=did,
         waiting=waiting,
+        takeover=takeover,
+        calls=calls,
         others=[other for other in others if other.id != run_id],
     )
 
