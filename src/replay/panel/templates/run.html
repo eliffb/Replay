@@ -5,6 +5,11 @@
 <p><span class="status {{ state.status.value }}">{{ state.status.value }}</span>
  · model {{ run.agent_def.get("model") }} · {{ state.step_no }} steps
  · {{ state.total_tokens }} tokens</p>
+{% if takeover %}
+<p class="takeover">Worker <code>{{ takeover[0] }}</code> stopped while holding this run
+ &rarr; worker <code>{{ takeover[1] }}</code> took over
+ {% for tool, count in calls %}&rarr; <code>{{ tool }}</code> recorded as done {{ count }} time{{ "" if count == 1 else "s" }}{% endfor %}</p>
+{% endif %}
 {% if state.output %}<pre>{{ state.output }}</pre>{% endif %}
 {% if state.error_class %}<p class="failed">{{ state.error_class }}</p>{% endif %}
 {% for question in waiting %}

@@ -6,7 +6,8 @@
 <tr><th>Run</th><th>Status</th><th>Model</th><th>Events</th><th>Created (UTC)</th></tr>
 {% for run in runs %}
 <tr>
-  <td><a href="/panel/runs/{{ run.id }}"><code>{{ run.id }}</code></a></td>
+  <td><a href="/panel/runs/{{ run.id }}"><code>{{ run.id }}</code></a>
+    {% if run.id in taken %}<span class="badge">a second worker took over</span>{% endif %}</td>
   <td class="status {{ run.status }}">{{ run.status }}</td>
   <td>{{ run.agent_def.get("model") }}</td>
   <td>{{ run.last_seq }}</td>

@@ -74,6 +74,16 @@ def acquire(
     )
 
 
+def takeovers(conn: psycopg.Connection) -> dict[UUID, tuple[str, str]]:
+    """Runs whose latest holder took over from a worker that never gave them
+    back: run id -> (previous worker, new worker)."""
+    rows = conn.execute(
+        "SELECT run_id, taken_over_from, worker_id FROM leases "
+        "WHERE taken_over_from IS NOT NULL"
+    ).fetchall()
+    return {row[0]: (row[1], row[2]) for row in rows}
+
+
 def renew(
     conn: psycopg.Connection, lease: Lease, now: datetime, ttl: timedelta
 ) -> bool:
